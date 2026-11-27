@@ -18,6 +18,13 @@ def configure_access(app):
     origins = [v.strip() for v in os.getenv('APP_ALLOWED_ORIGINS',
                'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174,http://localhost:5174').split(',') if v.strip()]
     hosts = [v.strip() for v in os.getenv('APP_TRUSTED_HOSTS', 'localhost,127.0.0.1,[::1]').split(',') if v.strip()]
+    if not production:
+        extra_hosts = [v.strip() for v in os.getenv('APP_EXTRA_TRUSTED_HOSTS', '').split(',') if v.strip()]
+        if any('*' in value for value in extra_hosts):
+            raise RuntimeError('APP_EXTRA_TRUSTED_HOSTS 必须是明确的主机列表')
+        for host in extra_hosts:
+            if host not in hosts:
+                hosts.append(host)
     networks = [ip_network(v.strip()) for v in os.getenv('REVIEWER_ALLOWED_NETWORKS', '127.0.0.0/8,::1/128').split(',') if v.strip()]
     if not origins or any('*' in value or value == 'null' or not value.startswith(('http://', 'https://')) for value in origins):
         raise RuntimeError('APP_ALLOWED_ORIGINS 必须是明确的网页来源列表')

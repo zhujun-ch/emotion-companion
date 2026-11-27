@@ -154,11 +154,30 @@ class ConversationStore:
         next_before_id = result[0]['id'] if has_more and result else None
         return result, has_more, next_before_id
 
-    def user_evidence(self, session_id, limit=4):
+    def user_evidence(self, session_id, limit=4, max_id=None):
+        where = "session_id=? AND role='user' AND chat_route IN ('support', 'mixed')"
+        params = [session_id]
+        if max_id is not None:
+            where += ' AND id<=?'
+            params.append(max_id)
         with self.connect() as db:
-            rows = db.execute("SELECT COALESCE(model_text, content) AS content FROM chat_message WHERE session_id=? AND role='user' AND chat_route IN ('support', 'mixed') ORDER BY id DESC LIMIT ?", (session_id,limit)).fetchall()
-            count = db.execute("SELECT COUNT(*) FROM chat_message WHERE session_id=? AND role='user' AND chat_route IN ('support', 'mixed')", (session_id,)).fetchone()[0]
+            rows = db.execute(f"SELECT COALESCE(model_text, content) AS content FROM chat_message WHERE {where} ORDER BY id DESC LIMIT ?", (*params, limit)).fetchall()
+            count = db.execute(f"SELECT COUNT(*) FROM chat_message WHERE {where}", params).fetchone()[0]
         return [r['content'] for r in reversed(rows)], count
+
+    def update_derived_reference(self, session_id, message_id, reference):
+        payload = json.dumps(reference, ensure_ascii=False)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            cursor = db.execute(
+                '''UPDATE chat_message
+                   SET emotion_reference=?
+                   WHERE id=? AND session_id=?
+                     AND id=(SELECT MAX(id) FROM chat_message WHERE session_id=?)
+                     AND NOT EXISTS (SELECT 1 FROM emotion_feedback WHERE message_id=?)''',
+                (payload, message_id, session_id, session_id, message_id),
+            )
+            return bool(cursor.rowcount)
 
     def save_feedback(self, message_id, user_id, agreed, correction):
         with self.connect() as db:

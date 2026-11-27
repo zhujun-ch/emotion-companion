@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from conversation_store import ConversationStore
 from chat_boundary import FIXED_REPLIES, classify_message, review_reply
 from account_auth import AccountAuth
-from threading import Lock
+from threading import Lock, Thread
 from emotion_model import EmotionPredictor
 from emotion_reference import EmotionReference
 from request_dedup import request_identity, fingerprint
@@ -25,12 +25,12 @@ DEMO_PAGES_ENABLED = os.getenv('ENABLE_DEMO_PAGES') == '1'
 DEMO_DATA_DIR = BASE_DIR / os.getenv('DEMO_DATA_DIR', 'artifacts')
 
 # Train/inference share the same vocabulary, tokenizer, model config, and label mapping.
-EMOTION_MODEL_DIR = BASE_DIR / os.getenv("EMOTION_MODEL_DIR", "artifacts/emotion_cnn")
+EMOTION_MODEL_DIR = BASE_DIR / os.getenv("EMOTION_MODEL_DIR", "artifacts/emotion_macbert")
 torch.set_num_threads(int(os.getenv("EMOTION_CPU_THREADS", "4")))
-print("正在加载训练后的六分类 TextCNN...")
+print(f"正在加载六分类情绪模型 ({EMOTION_MODEL_DIR.name})...")
 emotion_predictor = EmotionPredictor(EMOTION_MODEL_DIR)
 emotion_reference_policy = EmotionReference(emotion_predictor)
-print("情绪模型加载完成：", ", ".join(emotion_predictor.config['label_names']))
+print(f"情绪模型加载完成 ({emotion_predictor.model_name})：", ", ".join(emotion_predictor.config['label_names']))
 
 
 def predict_emotion(text):
@@ -91,6 +91,7 @@ if DEMO_PAGES_ENABLED:
         reviewer_username=os.getenv('DEMO_REVIEWER_USERNAME', 'admin'),
         diary_owner=lambda: account_auth.current_user()['id'],
         reviewer_password_hash=reviewer_hash,
+        classify_diary_mood=predict_emotion,
     ))
 
 @app.before_request
@@ -140,7 +141,7 @@ def ask_ollama(user_text, emotion_label, history=None, *, bounded=False):
         system_prompt += "目前不预设用户的情绪，请结合上下文回应用户的具体表达，不要主动给情绪贴标签。"
     timeout = float(os.getenv("OLLAMA_TIMEOUT", "180"))
     if bounded:
-        timeout = min(timeout, 95)
+        timeout = min(timeout, float(os.getenv("CHAT_REPLY_TIMEOUT", "45")))
     response = requests.post(
         os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/v1/chat/completions",
         json={
@@ -163,7 +164,7 @@ def ask_ollama(user_text, emotion_label, history=None, *, bounded=False):
 @app.route('/api/ping', methods=['GET'])
 def ping():
     return jsonify({"status": "success", "msg": "后端服务已启动！",
-                    "emotion_model": {"name": "TextCNN", "labels": emotion_predictor.config["label_names"]}})
+                    "emotion_model": {"name": emotion_predictor.model_name, "labels": emotion_predictor.config["label_names"]}})
 
 
 @app.errorhandler(sqlite3.Error)
@@ -215,16 +216,15 @@ def session_messages(session_id):
     limit = _int_arg('limit', 100, minimum=1, maximum=200)
     before_id = _int_arg('before_id', None, minimum=1)
     messages, has_more, next_before_id = conversation_store.messages_page(session_id, limit=limit, before_id=before_id)
-    if before_id is None:
-        texts, count = conversation_store.user_evidence(session_id, limit=5)
-        if texts and messages and messages[-1]['role'] == 'assistant' and messages[-1]['chat_route'] in ('support', 'mixed') and messages[-1].get('feedback') is None:
+    if before_id is None and messages and messages[-1]['role'] == 'assistant' and messages[-1]['chat_route'] in ('support', 'mixed') and messages[-1].get('feedback') is None:
+        last_message = messages[-1]
+        texts, count = conversation_store.user_evidence(session_id, limit=5, max_id=last_message['id'])
+        if texts:
             reference = emotion_reference_policy.assess(texts[:-1], texts[-1], count)
-            if reference != messages[-1]['emotion_reference']:
-                messages[-1]['emotion_reference'] = reference
-                # Update only the derived reference, keeping raw predictions and content intact.
-                with conversation_store.connect() as db:
-                    db.execute('UPDATE chat_message SET emotion_reference=? WHERE id=?',
-                               (json.dumps(reference, ensure_ascii=False), messages[-1]['id']))
+            if reference != last_message['emotion_reference']:
+                # Update only if this turn is still the latest message and has no user feedback.
+                if conversation_store.update_derived_reference(session_id, last_message['id'], reference):
+                    last_message['emotion_reference'] = reference
     return jsonify({
         "status": "success",
         "session": session,
@@ -353,8 +353,30 @@ def chat():
         lock.release()
 
 
+def start_ollama_warmup():
+    if os.getenv('OLLAMA_WARMUP', '1') == '0':
+        return
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+    model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+    keep_alive = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+
+    def _warm():
+        try:
+            requests.post(
+                f"{base_url}/api/generate",
+                json={"model": model, "prompt": "", "stream": False, "keep_alive": keep_alive},
+                timeout=(2, 60),
+            )
+            app.logger.info("Ollama 模型预热完成 (%s)", model)
+        except requests.RequestException as exc:
+            app.logger.warning("Ollama 启动预热失败（不影响服务启动）: %s", exc)
+
+    Thread(target=_warm, daemon=True, name="ollama-warmup").start()
+
+
 if __name__ == '__main__':
     if os.getenv('APP_ENV') == 'production':
         raise RuntimeError('生产环境请运行 serve_production.py')
+    start_ollama_warmup()
     app.run(host=os.getenv("APP_HOST", "127.0.0.1"),
             port=int(os.getenv("APP_PORT", "5000")), debug=False)

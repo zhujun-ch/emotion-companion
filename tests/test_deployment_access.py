@@ -77,3 +77,22 @@ class AccessTests(unittest.TestCase):
                 environ_overrides={'REMOTE_ADDR': '127.0.0.1'},
             )
             self.assertEqual(blocked.status_code, 429)
+
+    def test_extra_trusted_hosts_applies_only_outside_production(self):
+        with patch.dict(os.environ, {'APP_EXTRA_TRUSTED_HOSTS': '10.223.43.127'}, clear=True):
+            client = self.app()
+            self.assertEqual(client.get('/api/ping', base_url='http://10.223.43.127').status_code, 200)
+        with patch.dict(os.environ, {'APP_EXTRA_TRUSTED_HOSTS': '*'}, clear=True):
+            with self.assertRaises(RuntimeError):
+                self.app()
+        prod = {
+            'APP_ENV': 'production',
+            'APP_ALLOWED_ORIGINS': 'https://emotion.example.test',
+            'APP_TRUSTED_HOSTS': 'emotion.example.test',
+            'APP_EXTRA_TRUSTED_HOSTS': '10.223.43.127',
+            'REVIEWER_ALLOWED_NETWORKS': '127.0.0.1/32',
+        }
+        with patch.dict(os.environ, prod, clear=True):
+            client = self.app()
+            self.assertEqual(client.get('/api/ping', base_url='https://emotion.example.test').status_code, 200)
+            self.assertEqual(client.get('/api/ping', base_url='https://10.223.43.127').status_code, 400)
