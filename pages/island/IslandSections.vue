@@ -32,9 +32,7 @@
           <picker mode="date" :value="diary.day" @change="diary.day = $event.detail.value">
             <view class="island-date">日期　{{ diary.day }}　⌄</view>
           </picker>
-          <view class="island-chips diary-moods">
-            <button v-for="mood in moods" :key="mood" :class="{ selected: diary.mood === mood }" @click="diary.mood = mood">{{ mood }}</button>
-          </view>
+          <view class="diary-auto-hint">保存后由情绪模型自动识别日记情绪</view>
           <textarea v-model="diary.body" class="island-textarea" maxlength="1000" placeholder="今天有什么想记下来的事？" />
           <view class="island-actions">
             <text>{{ diary.body.length }} / 1000</text>
@@ -57,8 +55,8 @@
         </view>
       </template>
 
-      <MoodDashboard v-else-if="mode === 'board'" :diaries="diaries" :moods="moods" :chat-stats="chatEmotionStats" :ready="!loading && !error"
-        @open-chat="startChat" @open-diary="selectMode('diary')" />
+      <MoodDashboard v-else-if="mode === 'board'" :chat-stats="chatEmotionStats" :ready="!loading && !error"
+        @open-chat="startChat" @refresh="refresh" />
 
       <template v-else>
         <view class="island-card">
@@ -108,9 +106,6 @@
             <view class="island-meta">{{ entry.target_type === 'comment' ? '回复 #' + entry.comment_id + ' · 树洞 #' + entry.post_id : '树洞 #' + entry.post_id }} · {{ auditActions[entry.action] }} · {{ entry.actor }}</view>
             <view class="island-body">{{ states[entry.state] }} · {{ entry.reason }}</view>
             <view class="island-meta">{{ formatAuditTime(entry.created_at) }}</view>
-          </view>
-          <view v-if="feedTab === 'public' && publicHasMore" class="island-actions">
-            <button :disabled="loadingMore || busy" @click="loadMorePublicPosts">{{ loadingMore ? '加载中…' : '加载更多留言' }}</button>
           </view>
         </template>
         <template v-else>
@@ -170,6 +165,9 @@
           <view v-if="feedTab === 'public' && publicHasMore" class="island-actions">
             <button :disabled="loadingMore || busy" @click="loadMorePublicPosts">{{ loadingMore ? '加载中…' : '加载更多留言' }}</button>
           </view>
+          <view v-if="feedTab === 'mine' && hasMoreMine" class="island-actions">
+            <button :disabled="loadingMore || busy" @click="loadMoreMinePosts">{{ loadingMore ? '加载中…' : '加载更多投稿' }}</button>
+          </view>
         </template>
       </template>
     </view>
@@ -190,14 +188,13 @@ const emit = defineEmits(['change-mode', 'open-chat'])
 const { openConversation, fetchEmotionStats } = useConversations()
 const areas = {
   diary: { title: '心情日记', english: 'JOURNAL', description: '留一点时间，把今天的感受写下来。演示请使用虚构内容。' },
-  board: { title: '情绪看板', english: 'MOOD OVERVIEW', description: '看看自己记下了哪些感受。支持查看心情日记与对话情绪统计。' },
+  board: { title: '情绪看板', english: 'MOOD OVERVIEW', description: '回看在心事倾诉中识别到的情绪变化与分布（优先采纳你的更正与多句参考）。' },
   treehole: { title: '情绪树洞', english: 'TREE HOLE', description: '在这里匿名留下一段话。请勿填写联系方式或可识别身份的信息。' },
 }
 let platform = '网页客户端'
 // #ifdef MP-WEIXIN
 platform = '微信小程序'
 // #endif
-const moods = ['平静', '开心', '低落', '紧张', '生气', '惊喜']
 const kinds = ['鼓励', '倾诉']
 const states = { pending: '待人工审核', blocked: '未通过自动检查', published: '已发布', rejected: '已驳回', removed: '已下架', withdrawn: '已撤回' }
 const mode = ref(normalizeMode(props.initialMode))
@@ -256,7 +253,7 @@ watch(reviewerToken, token => {
   reviewTarget.value = null
   if (['pending', 'audit'].includes(feedTab.value)) feedTab.value = 'public'
 })
-const newDiary = () => ({ day: beijingDay(), mood: moods[0], body: '' })
+const newDiary = () => ({ day: beijingDay(), body: '' })
 const diary = ref(newDiary())
 const editingId = ref(null)
 const post = ref({ kind: kinds[0], body: '' })
@@ -270,6 +267,11 @@ const hasMoreDiaries = ref(false)
 const nextDiaryOffset = ref(null)
 const publicHasMore = ref(false)
 const publicNextBeforeId = ref(null)
+const mineHasMore = ref(false)
+const mineNextBeforeId = ref(null)
+const mineCommentsHasMore = ref(false)
+const mineCommentsNextBeforeId = ref(null)
+const hasMoreMine = computed(() => mineHasMore.value || mineCommentsHasMore.value)
 const busy = ref(false)
 const submittingPost = ref(false)
 const canSubmitPost = computed(() => !busy.value && post.value.body.trim().length > 0)
@@ -287,6 +289,10 @@ watch(account, (next, prev) => {
   nextDiaryOffset.value = null
   publicHasMore.value = false
   publicNextBeforeId.value = null
+  mineHasMore.value = false
+  mineNextBeforeId.value = null
+  mineCommentsHasMore.value = false
+  mineCommentsNextBeforeId.value = null
   if (prev?.user?.id && prev.user.id !== next?.user?.id) {
     post.value.body = ''
     closeReply()
@@ -318,6 +324,10 @@ async function refresh() {
       posts.value = updatedPosts
       publicHasMore.value = Boolean(updatedPosts.public_has_more)
       publicNextBeforeId.value = updatedPosts.public_next_before_id ?? null
+      mineHasMore.value = Boolean(updatedPosts.mine_has_more)
+      mineNextBeforeId.value = updatedPosts.mine_next_before_id ?? null
+      mineCommentsHasMore.value = Boolean(updatedPosts.mine_comments_has_more)
+      mineCommentsNextBeforeId.value = updatedPosts.mine_comments_next_before_id ?? null
       if (reviewerToken.value && tab === 'pending') {
         const [reviewed, comments] = await Promise.all([reviewRequest('/posts'), reviewRequest('/comments')])
         if (refreshId === latestRefresh) pendingPosts.value = [
@@ -330,14 +340,8 @@ async function refresh() {
         if (refreshId === latestRefresh) reviewHistory.value = history
       }
     } else if (selected === 'board') {
-      const [updatedDiaries, stats] = await Promise.all([
-        demoRequest('/diaries?limit=500&from_day=' + beijingDay(-89)),
-        fetchEmotionStats(90, 200),
-      ])
-      if (refreshId === latestRefresh) {
-        diaries.value = updatedDiaries
-        chatEmotionStats.value = stats
-      }
+      const stats = await fetchEmotionStats(90, 200)
+      if (refreshId === latestRefresh) chatEmotionStats.value = stats
     } else {
       const { data: updatedDiaries, hasMore, nextOffset } = await demoRequest('/diaries?limit=20&offset=0', 'GET', undefined, { withMeta: true })
       if (refreshId === latestRefresh) {
@@ -385,6 +389,37 @@ async function loadMorePublicPosts() {
     loadingMore.value = false
   }
 }
+async function loadMoreMinePosts() {
+  const wantMine = mineHasMore.value && mineNextBeforeId.value != null
+  const wantComments = mineCommentsHasMore.value && mineCommentsNextBeforeId.value != null
+  if (loadingMore.value || (!wantMine && !wantComments)) return
+  loadingMore.value = true
+  try {
+    const query = ['limit=1']
+    if (wantMine) query.push(`mine_before_id=${mineNextBeforeId.value}`)
+    if (wantComments) query.push(`mine_comments_before_id=${mineCommentsNextBeforeId.value}`)
+    const older = await treeholeRequest('/posts?' + query.join('&'))
+    let nextMine = posts.value.mine || []
+    let nextMineComments = posts.value.mine_comments || []
+    if (wantMine) {
+      const seenPosts = new Set(nextMine.map(item => item.id))
+      nextMine = [...nextMine, ...(older.mine || []).filter(item => !seenPosts.has(item.id))]
+      mineHasMore.value = Boolean(older.mine_has_more)
+      mineNextBeforeId.value = older.mine_next_before_id ?? null
+    }
+    if (wantComments) {
+      const seenComments = new Set(nextMineComments.map(item => item.id))
+      nextMineComments = [...nextMineComments, ...(older.mine_comments || []).filter(item => !seenComments.has(item.id))]
+      mineCommentsHasMore.value = Boolean(older.mine_comments_has_more)
+      mineCommentsNextBeforeId.value = older.mine_comments_next_before_id ?? null
+    }
+    posts.value = { ...posts.value, mine: nextMine, mine_comments: nextMineComments }
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    loadingMore.value = false
+  }
+}
 function selectTab(event) {
   selectMode(event.currentTarget.dataset.mode)
 }
@@ -415,7 +450,7 @@ function resetDiary() {
 }
 function editDiary(entry) {
   editingId.value = entry.id
-  diary.value = { day: entry.day, mood: entry.mood, body: entry.body }
+  diary.value = { day: entry.day, body: entry.body }
   uni.showToast({ title: '已载入上方编辑区', icon: 'none' })
 }
 async function mutate(action) {
@@ -435,9 +470,9 @@ async function mutate(action) {
 function saveDiary() {
   return mutate(async () => {
     const id = editingId.value
-    await demoRequest(id ? '/diaries/' + id : '/diaries', id ? 'PUT' : 'POST', diary.value)
+    const result = await demoRequest(id ? '/diaries/' + id : '/diaries', id ? 'PUT' : 'POST', diary.value)
     resetDiary()
-    uni.showToast({ title: '日记已保存', icon: 'none' })
+    uni.showToast({ title: result?.mood ? `日记已保存 · 识别情绪：${result.mood}` : '日记已保存', icon: 'none' })
   })
 }
 function deleteDiary(id) {
@@ -601,6 +636,7 @@ function applyReview(id, action, reason = '', type = 'post') {
 .island-reply-form { margin-top: 12px; }
 .island-error, .island-empty { background: #f4efe3; padding: 12px; border-radius: 10px; font-size: 14px; margin: 12px 0; }
 .island-error text, .island-empty text { text-decoration: underline; cursor: pointer; }
+.diary-auto-hint { margin: 10px 0 12px; color: #5c715e; font-size: 12px; }
 @media (max-width: 600px) {
   .island-layout { padding: 16px 14px 40px; }
   .island-embedded .island-layout { padding: 0 14px 30px; }
@@ -612,8 +648,6 @@ function applyReview(id, action, reason = '', type = 'post') {
 .island-layout { padding-top: calc(var(--status-bar-height, 24px) + 50px); }
 .island-embedded .island-hero { padding: 16px; margin-bottom: 12px; }
 .island-embedded .island-title { font-size: 24px; }
-.diary-moods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.diary-moods button { width: 100%; min-height: 36px; box-sizing: border-box; }
 .diary-editor .island-textarea { height: 112px; }
 .diary-editor .island-actions button { min-height: 36px; }
 /* #endif */

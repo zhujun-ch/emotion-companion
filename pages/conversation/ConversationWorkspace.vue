@@ -112,6 +112,15 @@
         </view>
       </view>
     </view>
+    <view v-if="correctionTarget" class="correction-backdrop" @click="closeCorrectionPicker">
+      <view class="correction-sheet" @click.stop>
+        <view class="correction-title">选择更贴近此刻的感受</view>
+        <view class="correction-grid">
+          <button v-for="choice in correctionChoices" :key="choice" class="correction-option" :disabled="isFeedbackSaving" @click="submitCorrection(choice)">{{ choice }}</button>
+        </view>
+        <button class="correction-cancel" @click="closeCorrectionPicker">取消</button>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -123,7 +132,9 @@ defineOptions({ options: { virtualHost: true } })
 const props = defineProps({ embedded: Boolean })
 const { sessions, messages, inputText, isLoading, isInitializing, error, scrollTop, scrollAnchor,
   hasMoreSessions, isLoadingMoreSessions, loadMoreSessions, hasMoreMessages, isLoadingMoreMessages, loadOlderMessages,
-  activeSessionId, activeTitle, turnCount, latestReferenceMessage, isFeedbackSaving, sendReferenceFeedback, disagreeWithReference, initialize, selectSession, clearChat, sendMessage, retry,
+  activeSessionId, activeTitle, turnCount, latestReferenceMessage, isFeedbackSaving,
+  correctionTarget, correctionChoices, closeCorrectionPicker, submitCorrection,
+  sendReferenceFeedback, disagreeWithReference, initialize, selectSession, clearChat, sendMessage, retry,
   deleteSession, onComposerKeydown, copyReply, chooseMood, openHome } = useConversations()
 const prompts = ['今天有件小事想和你分享', '最近有些累，想说说心里话', '先陪我随便聊聊吧']
 function formatDate(value) {
@@ -296,4 +307,12 @@ defineExpose({ focusComposer })
 .workspace { padding-top: calc(var(--status-bar-height, 24px) + 44px); }
 .workspace.workspace-embedded { padding-top: 0; }
 /* #endif */
+.correction-backdrop { position: fixed; inset: 0; z-index: 50; background: #263c3140; display: flex; align-items: flex-end; justify-content: center; padding: 16px; }
+.correction-sheet { width: 100%; max-width: 420px; background: #fffefa; border: 1px solid #dfe6d4; border-radius: 16px; padding: 18px 16px 14px; box-shadow: 0 12px 32px #263c3124; }
+.correction-title { font-size: 14px; font-weight: 600; color: #3d5243; text-align: center; margin-bottom: 14px; }
+.correction-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.workspace .correction-option { padding: 10px 8px; border: 1px solid #dbe3d0; border-radius: 9px; background: #f4f7ef; color: #486246; font-size: 13px; text-align: center; }
+.workspace .correction-option:last-child { grid-column: span 3; background: #f8f5ef; color: #6c6a5d; }
+.workspace .correction-cancel { margin-top: 12px; width: 100%; padding: 10px 12px; border-radius: 9px; background: #eef1e8; color: #5b6d5b; font-size: 13px; text-align: center; }
+@media (min-width: 721px) { .correction-backdrop { align-items: center; } }
 </style>

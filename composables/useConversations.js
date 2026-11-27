@@ -5,6 +5,7 @@ import { pendingWrite } from './requestIds'
 const API = import.meta.env?.VITE_API_BASE || 'http://127.0.0.1:5000'
 const sessionKey = () => 'xinyu-active-session:' + account.value?.user.id
 const activeSessionId = ref(account.value ? uni.getStorageSync(sessionKey()) || '' : '')
+const activeSessionMeta = ref(null)
 const sessions = ref([])
 const messages = ref([])
 const inputText = ref('')
@@ -19,19 +20,23 @@ const isLoadingMoreSessions = ref(false)
 const hasMoreMessages = ref(false)
 const nextMessageBeforeId = ref(null)
 const isLoadingMoreMessages = ref(false)
+const correctionChoices = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '说不准']
+const correctionTarget = ref(null)
 let initialization
 let accountVersion = 0
-watch(account, () => {
+watch(account, (next, prev) => {
   accountVersion += 1
   initialization = undefined
-  activeSessionId.value = account.value ? uni.getStorageSync(sessionKey()) || '' : ''
+  activeSessionId.value = next ? uni.getStorageSync(sessionKey()) || '' : ''
+  activeSessionMeta.value = null
   sessions.value = []
   messages.value = []
-  inputText.value = ''
+  if (prev?.user?.id && prev.user.id !== next?.user?.id) inputText.value = ''
   error.value = ''
   isLoading.value = false
   isInitializing.value = false
   isFeedbackSaving.value = false
+  correctionTarget.value = null
   hasMoreSessions.value = false
   nextSessionsOffset.value = null
   isLoadingMoreSessions.value = false
@@ -39,7 +44,11 @@ watch(account, () => {
   nextMessageBeforeId.value = null
   isLoadingMoreMessages.value = false
 }, { flush: 'sync' })
-const activeTitle = computed(() => sessions.value.find(s => s.id === activeSessionId.value)?.title || '新的倾诉')
+const activeTitle = computed(() =>
+  sessions.value.find(s => s.id === activeSessionId.value)?.title ||
+  (activeSessionMeta.value?.id === activeSessionId.value ? activeSessionMeta.value.title : '') ||
+  '新的倾诉'
+)
 const latestReferenceMessage = computed(() => messages.value.slice().reverse().find(message => message.role === 'ai'))
 const isFeedbackSaving = ref(false)
 const turnCount = computed(() => messages.value.filter(m => m.role === 'ai' && !m.failed).length)
@@ -49,9 +58,13 @@ function api(path, method = 'GET', data = {}) {
   const token = account.value?.token
   const pending = method === 'POST' && ['/api/chat', '/api/sessions'].includes(path) && account.value?.user?.id
     ? pendingWrite(account.value.user.id, path, data) : null
+  let requestTimeout = 120000
+  // #ifdef MP-WEIXIN
+  requestTimeout = 60000
+  // #endif
   return new Promise((resolve, reject) => {
     uni.request({
-      url: API + path, method, data: pending?.data || data, header, timeout: 180000,
+      url: API + path, method, data: pending?.data || data, header, timeout: requestTimeout,
       success: res => {
         if (token !== account.value?.token) return reject(new Error('登录状态已变更'))
         if (res.statusCode === 401) clearAccount()
@@ -66,13 +79,18 @@ function api(path, method = 'GET', data = {}) {
       },
       fail: failure => {
         const detail = failure?.errMsg || '网络请求失败'
+        const isTimeout = String(detail).toLowerCase().includes('timeout')
         // #ifdef MP-WEIXIN
         console.warn('心屿聊天请求失败', method, path.split('?')[0], API, detail)
-        reject(new Error('无法连接聊天服务 ' + API + '（' + detail + '）'))
+        reject(new Error(isTimeout
+          ? '回复等待超时（首次启动模型预热较慢），请点击重试。'
+          : '无法连接聊天服务 ' + API + '（' + detail + '）'))
         return
         // #endif
         // #ifndef MP-WEIXIN
-        reject(new Error('连接没有成功，请检查本地服务后重试。'))
+        reject(new Error(isTimeout
+          ? '回复等待超时（首次启动模型预热较慢），请点击重试。'
+          : '连接没有成功，请检查本地服务后重试。'))
         // #endif
       },
     })
@@ -112,6 +130,8 @@ async function scrollToBottom() {
 async function loadSession(id, resetDraft = true) {
   const result = await api(`/api/sessions/${id}/messages?limit=100`)
   rememberSession(id)
+  activeSessionMeta.value = result.session || null
+  correctionTarget.value = null
   messages.value = result.messages.map(m => ({ ...m, role: m.role === 'assistant' ? 'ai' : 'user' }))
   hasMoreMessages.value = Boolean(result.has_more)
   nextMessageBeforeId.value = result.next_before_id ?? null
@@ -146,6 +166,8 @@ async function selectSession(id) {
 async function createSession() {
   const result = await api('/api/sessions', 'POST')
   rememberSession(result.session.id)
+  activeSessionMeta.value = result.session || null
+  correctionTarget.value = null
   sessions.value = [result.session, ...sessions.value.filter(s => s.id !== result.session.id)]
   messages.value = []
   hasMoreMessages.value = false
@@ -170,9 +192,21 @@ async function initialize() {
     isInitializing.value = true
     try {
       await refreshSessions()
-      const selected = sessions.value.find(s => s.id === activeSessionId.value) || sessions.value[0]
-      if (selected) await loadSession(selected.id, false)
-      else { rememberSession(''); messages.value = [] }
+      if (activeSessionId.value) {
+        try {
+          await loadSession(activeSessionId.value, false)
+        } catch (loadErr) {
+          if (loadErr.statusCode !== 404) throw loadErr
+          if (sessions.value.length) await loadSession(sessions.value[0].id, false)
+          else { rememberSession(''); activeSessionMeta.value = null; messages.value = [] }
+        }
+      } else if (sessions.value.length) {
+        await loadSession(sessions.value[0].id, false)
+      } else {
+        rememberSession('')
+        activeSessionMeta.value = null
+        messages.value = []
+      }
     } catch (e) {
       if (token === account.value?.token) error.value = e.message
     } finally {
@@ -246,7 +280,7 @@ function deleteSession(id) {
         await refreshSessions()
         if (activeSessionId.value === id) {
           if (sessions.value.length) await loadSession(sessions.value[0].id)
-          else { rememberSession(''); messages.value = []; inputText.value = '' }
+          else { rememberSession(''); activeSessionMeta.value = null; messages.value = []; inputText.value = '' }
         }
         error.value = ''
       } catch (e) { error.value = e.message }
@@ -266,8 +300,15 @@ async function sendReferenceFeedback(message, agreed, correction = null) {
 }
 function disagreeWithReference(message) {
   if (isFeedbackSaving.value) return
-  const choices = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '说不准']
-  uni.showActionSheet({ itemList: choices, success: result => sendReferenceFeedback(message, false, choices[result.tapIndex]) })
+  correctionTarget.value = message
+}
+function closeCorrectionPicker() {
+  correctionTarget.value = null
+}
+function submitCorrection(choice) {
+  const target = correctionTarget.value
+  correctionTarget.value = null
+  if (target) sendReferenceFeedback(target, false, choice)
 }
 function onComposerKeydown(event) {
   if (!isLoading.value && !isInitializing.value && event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -289,6 +330,8 @@ function fetchEmotionStats(days = 90, limit = 200) {
 export function useConversations() {
   return { sessions, messages, inputText, isLoading, isInitializing, error, scrollTop, scrollAnchor,
     hasMoreSessions, isLoadingMoreSessions, loadMoreSessions, hasMoreMessages, isLoadingMoreMessages, loadOlderMessages,
-    activeSessionId, activeTitle, turnCount, latestReferenceMessage, isFeedbackSaving, sendReferenceFeedback, disagreeWithReference, initialize, selectSession, clearChat, sendMessage, retry,
+    activeSessionId, activeTitle, turnCount, latestReferenceMessage, isFeedbackSaving,
+    correctionTarget, correctionChoices, closeCorrectionPicker, submitCorrection,
+    sendReferenceFeedback, disagreeWithReference, initialize, selectSession, clearChat, sendMessage, retry,
     deleteSession, onComposerKeydown, copyReply, chooseMood, openHome, openConversation, fetchEmotionStats }
 }
