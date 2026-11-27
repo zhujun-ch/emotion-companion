@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import app as backend
 from conversation_store import ConversationStore
+from emotion_model import EmotionPredictor
 from emotion_reference import EmotionReference
 
 LABELS=['愤怒','恐惧','快乐','中性','悲伤','惊奇']
@@ -91,5 +92,17 @@ class ReferenceTests(unittest.TestCase):
             prompt=post.call_args.kwargs['json']['messages'][0]['content']
             self.assertNotIn('情绪倾向是',prompt)
             self.assertIn('不预设',prompt)
+
+    def test_textcnn_and_macbert_bundles_load_and_match_calibration(self):
+        root = Path(__file__).resolve().parent.parent
+        for folder, expected_name in (('artifacts/emotion_cnn', 'TextCNN'), ('artifacts/emotion_macbert', 'MacBERT')):
+            bundle = root / folder
+            predictor = EmotionPredictor(bundle)
+            self.assertEqual(predictor.model_name, expected_name)
+            label, confidence = predictor.predict('今天心情还不错，想和你说说话。')
+            self.assertIn(label, LABELS)
+            self.assertTrue(0.0 <= confidence <= 1.0)
+            ref = EmotionReference(predictor)
+            self.assertIsNotNone(ref.calibration)
 
 if __name__=='__main__': unittest.main()

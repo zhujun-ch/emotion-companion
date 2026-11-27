@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,14 @@ class BoundaryModelTests(unittest.TestCase):
                 'decision': 'mixed', 'support_text': excerpt,
             })}}
             self.assertEqual(classify_message(text, []), ('fallback', text))
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch('chat_boundary.requests.post')
+    def test_structured_decision_sets_keep_alive_and_45s_default_timeout(self, post):
+        post.return_value.json.return_value = {'message': {'content': '{"decision":"support","support_text":""}'}}
+        self.assertEqual(classify_message('今天有点累', []), ('support', '今天有点累'))
+        self.assertEqual(post.call_args.kwargs['timeout'], (3, 45.0))
+        self.assertEqual(post.call_args.kwargs['json']['keep_alive'], '30m')
 
 
 class ContextTests(unittest.TestCase):
@@ -323,6 +332,27 @@ class ContextTests(unittest.TestCase):
         wider = self.client.get('/api/emotions/stats?days=120&limit=10')
         self.assertEqual(wider.json['total'], 4)
         self.assertEqual(wider.json['counts']['惊奇'], 1)
+
+    def test_session_messages_refresh_does_not_overwrite_on_concurrent_new_turn(self):
+        session = self.create()
+        for idx in range(4):
+            _, mid_4 = self.store.save_turn(session, self.user, f'u{idx}', f'a{idx}', '快乐', .8, None, chat_route='support')
+
+        observed_counts = []
+
+        def concurrent_assess(previous, current, count):
+            observed_counts.append(count)
+            self.store.save_turn(session, self.user, 'u4_concurrent', 'a4_concurrent', '悲伤', .9, None, chat_route='support')
+            return {'version': 2, 'label': '悲伤', 'candidates': ['悲伤', '中性'], 'turn_count': count, 'evidence_count': 4, 'state': 'ready', 'reason': 'ok'}
+
+        with patch.object(backend.emotion_reference_policy, 'assess', side_effect=concurrent_assess):
+            resp = self.client.get(f'/api/sessions/{session}/messages')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(observed_counts, [4])
+        turn4_msg = [m for m in resp.json['messages'] if m['id'] == mid_4][0]
+        self.assertIsNone(turn4_msg['emotion_reference'])
+        persisted = {m['id']: m for m in self.store.messages(session)}
+        self.assertIsNone(persisted[mid_4]['emotion_reference'])
 
 
 if __name__ == '__main__':

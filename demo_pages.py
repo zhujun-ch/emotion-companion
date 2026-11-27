@@ -13,10 +13,11 @@ from request_dedup import initialize_receipts, request_identity, fingerprint, re
 from deployment_access import initialize_attempts, consume_attempt
 
 MOODS = ('平静', '开心', '低落', '紧张', '生气', '惊喜')
+DIARY_MODEL_MOODS = ('愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇')
 KINDS = ('鼓励', '倾诉')
 
 
-def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, reviewer_username='admin', reviewer_password_hash=None):
+def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, reviewer_username='admin', reviewer_password_hash=None, classify_diary_mood=None):
     pages = Blueprint('demo_pages', __name__, url_prefix='/api/demo')
     password_hash = reviewer_password_hash or generate_password_hash(reviewer_password)
     # Use the configured credential to invalidate reviewer sessions on rotation.
@@ -184,12 +185,29 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
             day = date.fromisoformat(data.get('day', '')).isoformat()
         except (TypeError, ValueError):
             abort(400, '请选择日期')
-        mood = data.get('mood')
-        if mood not in MOODS:
-            abort(400, '请选择心情')
         body = body_text(data, 1000)
         request_id = request_identity(data) if item_id is None else None
-        content_hash = fingerprint({'day': day, 'mood': mood, 'body': body})
+        if classify_diary_mood is not None:
+            content_hash = fingerprint({'day': day, 'body': body})
+            if item_id is None:
+                with database() as db:
+                    previous = receipt(db, owner, 'diary', request_id, content_hash)
+                    if previous is not None:
+                        return jsonify(previous)
+            predicted = classify_diary_mood(body)
+            mood = predicted[0] if isinstance(predicted, tuple) else predicted
+            if not isinstance(mood, str) or not mood.strip():
+                abort(500, '情绪识别失败')
+            mood = mood.strip()
+        else:
+            raw_mood = data.get('mood')
+            if raw_mood is None:
+                mood = '中性'
+            elif raw_mood in MOODS or raw_mood in DIARY_MODEL_MOODS:
+                mood = raw_mood
+            else:
+                abort(400, '请选择心情')
+            content_hash = fingerprint({'day': day, 'mood': mood, 'body': body})
         with database() as db:
             db.execute('BEGIN IMMEDIATE')
             if item_id is None:
@@ -197,11 +215,11 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
                 if previous is not None:
                     return jsonify(previous)
                 db.execute('INSERT INTO diary(day, mood, body, user_id) VALUES (?, ?, ?, ?)', (day, mood, body, owner))
-                return jsonify(remember(db, owner, 'diary', request_id, content_hash, {'ok': True}))
+                return jsonify(remember(db, owner, 'diary', request_id, content_hash, {'ok': True, 'mood': mood}))
             elif not db.execute('UPDATE diary SET day = ?, mood = ?, body = ? WHERE id = ? AND user_id = ?',
                                 (day, mood, body, item_id, owner)).rowcount:
                 abort(404, '日记已不存在')
-        return jsonify(ok=True)
+        return jsonify(ok=True, mood=mood)
 
     def hash_token(token):
         return sha256(token.encode()).hexdigest()

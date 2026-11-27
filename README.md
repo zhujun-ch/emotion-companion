@@ -2,33 +2,34 @@
 
 中文情绪识别与智能陪伴课程项目。前端位于 frontend 工作树，后端位于仓库根目录。
 
-[项目说明书（Word）](心屿情绪识别与智能陪伴系统项目说明书.docx)涵盖项目背景、技术分析、系统分析、系统设计、系统实现及总结与展望，已同步账号投稿归属、请求去重和部署访问控制。
+详细技术设计、答辩指南与操作说明见 [心屿项目全景技术详解与答辩指南](答辩资料/心屿项目全景技术详解与答辩指南.md) 与 [心屿项目手动启动与运维操作手册](答辩资料/心屿项目手动启动与运维操作手册.md)。
 
-本地启动顺序：start-ollama.cmd、start-backend.cmd、start-frontend.cmd。
-打开 http://127.0.0.1:5173/ 使用项目；test-flow.cmd 注册随机测试账号并验证分类、回复和记录保存。三端演示模式下，在运行测试前把 `SQLITE_PATH` 设为 `artifacts/pages_chat_demo.sqlite3`。
+本地完整功能启动顺序（含心事倾诉、情绪看板、心情日记、情绪树洞与审核台）：`start-ollama.cmd`、`start-pages-demo-backend.cmd`、`start-frontend.cmd`（`start-backend.cmd` 仅挂载账号与聊天接口，不含 `/api/demo/*`）。
+打开 http://127.0.0.1:5173/ 使用用户端，http://127.0.0.1:5174/ 使用审核台（`admin` 目录下执行 `npx.cmd vite --host 127.0.0.1 --port 5174`）；演示模式下运行 `test-flow.cmd` 前设置 `$env:ENABLE_DEMO_PAGES = "1"`，脚本会注册随机测试账号并验证情绪识别、Ollama 回复与数据库保存。
 
 ## 情绪模型训练
 
-使用项目 .venv：
+默认情绪分类器使用微调后的 **MacBERT**（`hfl/chinese-macbert-base`，产物目录 `artifacts/emotion_macbert/`），保留 **TextCNN**（`artifacts/emotion_cnn/`）作为对照基线与秒级回滚选项（在 `.env` 中设置 `EMOTION_MODEL_DIR=artifacts/emotion_cnn` 即可切回）。运行与校准使用项目 `.venv`，GPU 微调使用带 CUDA 的环境（本机为 `F:\anaconda\envs\pytorch`）：
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# GPU 微调 MacBERT（离线基座目录 artifacts/_pretrained_macbert）
+F:\anaconda\envs\pytorch\python.exe train_macbert.py --model artifacts/_pretrained_macbert --output artifacts/emotion_macbert --epochs 4 --batch-size 32 --lr 2e-5
+# 可选：训练 TextCNN 基线
 .\.venv\Scripts\python.exe -m pip install -r requirements-train.txt
 .\.venv\Scripts\python.exe train_textcnn.py
 ```
 
 数据目录为 `评测数据集`。训练读取 train 下的两个 JSON 格式 txt；验证读取 eval 下的 labeled txt；最终测试读取“真实评测集”下的 labeled txt。xlsx 为相同内容的副本，不重复读取；含混淆数据和无标签文件不参与训练。
 
-训练/验证文本去重并移除标签冲突、空文本与二者重叠。词表只从训练集构建。最多训练 15 轮，验证宏平均 F1 连续 3 轮未改善则停止，选择验证 F1 最佳权重。
+训练/验证文本去重并移除标签冲突、空文本与二者重叠（训练 34378 条、验证 3831 条）。模型输出六类：愤怒、恐惧、快乐、中性、悲伤、惊奇。训练和推理共用 `emotion_model.py`（统一支持 `transformer` 与 `textcnn`，推理强制 `local_files_only=True`）。
 
-模型输出六类：愤怒、恐惧、快乐、中性、悲伤、惊奇。训练和推理共用 emotion_model.py。
+- **MacBERT（默认，`artifacts/emotion_macbert/`）**：第 3 轮最佳；官方测试 8000 条准确率 **78.40%**，宏平均 F1 **0.7351**；去重无重叠测试 7308 条准确率 **77.08%**，宏平均 F1 **0.7256**；`.venv` 单句 CPU 平均延迟约 `45.77 ms`。
+- **TextCNN（基线，`artifacts/emotion_cnn/`）**：第 8 轮最佳；官方测试 8000 条准确率 `70.375%`，宏平均 F1 `0.63605`；去重无重叠测试 7308 条准确率 `68.623%`，宏平均 F1 `0.62340`。上述结果来自微博文本，聊天界面的实际效果仍取决于输入内容。
 
-训练产物位于 `artifacts/emotion_cnn/`：best_model.pt、vocab.json、config.json、history.json、metrics.json、data_audit.json。后端通过 EMOTION_MODEL_DIR（默认该目录）加载新权重；根目录旧 textcnn_model.pth/word2id.pkl 保留但不再加载。
+训练权重、原始数据、数据库和本机 .env 不应随代码提交。使用 `--output` 可指定产物目录，并通过 `EMOTION_MODEL_DIR` 切换。
 
-2026-11-06 本地训练：训练 34378 条、验证 3831 条；第 8 轮最佳，共运行 11 轮。官方测试 8000 条：准确率 70.375%，宏平均 F1 0.63605；去重并排除训练/验证文本重叠后的 7308 条：准确率 68.623%，宏平均 F1 0.62340。该结果来自微博文本，聊天界面的实际效果仍取决于输入内容。
-
-训练权重、原始数据、数据库和本机 .env 不应随代码提交。重新训练会覆盖默认产物目录；使用 --output 可指定另一个训练目录，并通过 EMOTION_MODEL_DIR 切换。
-
-## 对话情绪参考（2026-11-06）
+## 对话情绪参考（2026-11-27）
 
 聊天先结合最近对话判断当前消息属于陪伴、混合请求、需澄清、偏题或紧急风险。偏题、澄清和紧急风险使用后端固定文本。混合请求从原文截取感受或处境供生成和后续上下文使用，聊天记录保留原文。陪伴和混合请求生成后再结合完整输入复核。未通过复核时显示固定追问，模型调用或检查失败时可重试。偏题轮次保留在会话记录里，后续模型上下文和情绪参考会跳过这些轮次。
 
@@ -36,17 +37,15 @@
 
 前 3 条用户消息不输出情绪倾向，第 4 条起检查最近最多 5 条用户表达。简短附和不作为主要证据；最近三条有效表达至少两条支持同一方向，且最新表达支持该方向、与至少另一条表达达到类别展示阈值，才给出较明确的参考。未达到条件时展示两个带“不确定”说明的候选方向，不把候选注入回复模型。多句汇总仅是保守规则，未宣称具备经过对话数据验证的准确率。
 
-单句 CNN 原始预测仍存储用于对照，不直接显示给用户或无条件注入生成模型。没有可靠参考时，生成模型只依据用户原话和历史回复。页面统一展示近期参考，可提交“符合”或选择更正；反馈单独保存在 emotion_feedback，不覆盖原始预测，也不实时训练。打开已有对话时重新计算最近表达参考，只更新派生参考，不修改消息正文和原始预测。
+单句原始预测仍存储用于对照，不直接显示给用户或无条件注入生成模型。没有可靠参考时，生成模型只依据用户原话和历史回复。页面统一展示近期参考，可提交“符合”或选择更正；反馈单独保存在 emotion_feedback，不覆盖原始预测，也不实时训练。打开已有对话时重新计算最近表达参考，只更新派生参考，不修改消息正文和原始预测。
 
-训练新权重后执行：
+训练或微调新权重后执行校准（默认目录可通过 `--output` 指定）：
 
 ```powershell
-.\.venv\Scripts\python.exe calibrate_emotion.py
+.\.venv\Scripts\python.exe calibrate_emotion.py --output artifacts/emotion_macbert
 ```
 
-校准仅使用验证集：随机分成温度拟合和类别阈值选择两部分；目标为选择部分上至少 20 个样本、经验正确比例达到 80%。这是阈值选择目标，不能理解为实际聊天准确率承诺。原验证集曾用于模型选择，校准结果也不是独立最终评估；最终测试集不参与调参。惊奇类别本次无合格阈值，暂不展示自动结论。校准与权重 SHA-256 绑定；缺失或不匹配时拒绝输出倾向，仍可正常聊天。
-
-重新训练不改变现有校准文件，但新权重不匹配时该文件自动失效；须重新运行校准。结果位于 artifacts/emotion_cnn/calibration.json。
+校准仅使用验证集：随机分成温度拟合和类别阈值选择两部分；目标为选择部分上至少 20 个样本、经验正确比例达到 80%。这是阈值选择目标，不能理解为实际聊天准确率承诺。原验证集曾用于模型选择，校准结果也不是独立最终评估；最终测试集不参与调参。MacBERT 校准下全部六类（含惊奇）均达到 80% 经验精度门槛（`artifacts/emotion_macbert/calibration.json`）；校准与权重 SHA-256 绑定，缺失或不匹配时拒绝输出倾向，仍可正常聊天。
 
 验证命令：`.venv\Scripts\python.exe -m unittest discover -s tests -v`。
 客户端请求编号重试验证：`node --test frontend/composables/requestIds.test.mjs`。
@@ -71,7 +70,7 @@
 
 运行 `.venv\Scripts\python.exe inspect_sqlite.py`，打开 http://127.0.0.1:5175/ 查看本机 SQLite 的表结构、索引和行数。
 
-同网手机联调时，运行 `start-pages-demo-backend.cmd lan` 让后端监听局域网，再运行 `build-demo-miniprogram.cmd lan`。构建会读取电脑当前有默认网关的物理网卡 IPv4 地址并写入小程序，默认使用 `5000` 端口。电脑换网或 IP 变化后，重新构建，在微信开发者工具重新打开项目，再生成真机调试码。多网卡、热点或自定义端口环境可以在构建前将 `VITE_API_BASE` 设为手机可访问的后端地址。本轮演示只填虚构内容。
+同网手机联调时，运行 `start-pages-demo-backend.cmd lan` 让后端监听局域网并自动放行本机物理网卡 IPv4（`APP_EXTRA_TRUSTED_HOSTS`），再运行 `build-demo-miniprogram.cmd lan`。构建会读取电脑当前有默认网关的物理网卡 IPv4 地址并写入小程序，默认使用 `5000` 端口；`frontend/manifest.json` 已同步配置 `mp-weixin.appid`，直接导入构建目录也会使用同一 AppID。电脑换网或 IP 变化后，重新构建，在微信开发者工具重新打开项目，再生成真机调试码。多网卡、热点或自定义端口环境可以在构建前将 `VITE_API_BASE` 设为手机可访问的后端地址。本轮演示只填虚构内容。
 
 ### 部署时保留数据
 

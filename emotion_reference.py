@@ -19,7 +19,11 @@ class EmotionReference:
         self.calibration = None
         if path.exists():
             data = json.loads(path.read_text(encoding='utf-8'))
-            digest = hashlib.sha256((predictor.directory / 'best_model.pt').read_bytes()).hexdigest()
+            digest = (
+                predictor.checkpoint_sha256()
+                if hasattr(predictor, 'checkpoint_sha256')
+                else hashlib.sha256((predictor.directory / 'best_model.pt').read_bytes()).hexdigest()
+            )
             if data.get('checkpoint_sha256') == digest:
                 self.calibration = data
 
