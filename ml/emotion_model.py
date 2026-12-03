@@ -19,14 +19,14 @@ def normalize_text(text):
 def prepare_transformer_text(text, *, max_len=128, clean_weibo=False, head_tail=False):
     """Prepare input text for transformer inference with optional Weibo noise cleaning and head+tail truncation."""
     if clean_weibo:
-        from emotion_data import clean_weibo_text
+        from ml.emotion_data import clean_weibo_text
 
         cleaned, _ = clean_weibo_text(text, strip_emoji=False)
         prepared = cleaned or normalize_text(text)
     else:
         prepared = normalize_text(text)
     if head_tail:
-        from emotion_data import head_tail_truncate
+        from ml.emotion_data import head_tail_truncate
 
         prepared = head_tail_truncate(prepared, max_chars=max(16, max_len - 2))
     return prepared

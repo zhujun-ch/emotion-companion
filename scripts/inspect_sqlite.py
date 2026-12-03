@@ -9,7 +9,7 @@ import sqlite3
 from dotenv import load_dotenv
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
 DATA = ROOT / os.getenv('DEMO_DATA_DIR', 'artifacts')
 DATABASES = dict.fromkeys((

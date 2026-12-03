@@ -16,11 +16,11 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
 
-from emotion_data import head_tail_truncate, load_jsonl
-from emotion_model import LABEL_NAMES, LABELS
-from train_textcnn import clean, dump, load
+from ml.emotion_data import head_tail_truncate, load_jsonl
+from ml.emotion_model import LABEL_NAMES, LABELS
+from ml.train_textcnn import clean, dump, load
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TextDataset(Dataset):

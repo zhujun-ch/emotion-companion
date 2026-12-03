@@ -5,15 +5,15 @@ import numpy as np
 import torch
 from scipy.optimize import minimize_scalar
 from sklearn.model_selection import train_test_split
-from emotion_data import load_jsonl
-from emotion_model import EmotionPredictor
-from train_textcnn import load,clean
+from ml.emotion_data import load_jsonl
+from ml.emotion_model import EmotionPredictor
+from ml.train_textcnn import load,clean
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--output',default='artifacts/emotion_cnn')
 parser.add_argument('--val-jsonl',default=None)
 args=parser.parse_args()
-root=Path(__file__).resolve().parent
+root=Path(__file__).resolve().parents[1]
 out=root/args.output
 torch.set_num_threads(4)
 predictor=EmotionPredictor(out)

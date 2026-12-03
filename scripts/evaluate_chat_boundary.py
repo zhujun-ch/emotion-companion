@@ -4,7 +4,7 @@ from pathlib import Path
 from time import perf_counter
 
 from app import ask_ollama
-from chat_boundary import FIXED_REPLIES, classify_message, review_reply
+from backend.services.chat_boundary import FIXED_REPLIES, classify_message, review_reply
 
 
 CASES = {
@@ -62,7 +62,7 @@ def timed(operation, *args, **kwargs):
 
 
 def main():
-    destination = Path(__file__).resolve().parent / 'artifacts' / 'chat-boundary-evaluation.jsonl'
+    destination = Path(__file__).resolve().parents[1] / 'artifacts' / 'chat-boundary-evaluation.jsonl'
     destination.parent.mkdir(exist_ok=True)
     with destination.open('w', encoding='utf-8') as output:
         for index, (expected, history, text) in enumerate(cases(), 1):

@@ -9,7 +9,7 @@ import uuid
 from dotenv import load_dotenv
 import requests
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / '.env')
 base = 'http://127.0.0.1:' + os.getenv('APP_PORT', '5000')
 user_id = 'smoke_' + uuid.uuid4().hex[:12]
