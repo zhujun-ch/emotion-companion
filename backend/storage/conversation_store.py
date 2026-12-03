@@ -5,8 +5,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from emotion_model import LABEL_NAMES
-from request_dedup import initialize_receipts, receipt, remember
+from ml.emotion_model import LABEL_NAMES
+from backend.storage.request_dedup import initialize_receipts, receipt, remember
 
 
 class ConversationStore:

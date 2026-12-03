@@ -5,9 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from flask import Flask, jsonify
-from account_auth import AccountAuth
-from conversation_store import ConversationStore
-from deployment_access import configure_access
+from backend.security.account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
+from backend.security.deployment_access import configure_access
 
 
 class AccessTests(unittest.TestCase):
@@ -98,7 +98,7 @@ class AccessTests(unittest.TestCase):
             self.assertEqual(client.get('/api/ping', base_url='https://10.223.43.127').status_code, 400)
 
     def test_lan_bind_auto_trusts_detected_ip_only_outside_production(self):
-        with patch('deployment_access._detect_local_lan_ips', return_value=['10.223.43.127']):
+        with patch('backend.security.deployment_access._detect_local_lan_ips', return_value=['10.223.43.127']):
             with patch.dict(os.environ, {'APP_HOST': '0.0.0.0'}, clear=True):
                 client = self.app()
                 self.assertEqual(client.get('/api/ping', base_url='http://10.223.43.127').status_code, 200)

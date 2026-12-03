@@ -10,12 +10,12 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 from sklearn.metrics import accuracy_score, f1_score, classification_report, confusion_matrix
-from emotion_model import TextCNN, LABELS as MODEL_LABELS, LABEL_NAMES as MODEL_LABEL_NAMES, normalize_text, tokenize, encode
+from ml.emotion_model import TextCNN, LABELS as MODEL_LABELS, LABEL_NAMES as MODEL_LABEL_NAMES, normalize_text, tokenize, encode
 
 LABELS = MODEL_LABELS[:6]
 LABEL_NAMES = MODEL_LABEL_NAMES[:6]
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 def dump(path, value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8')

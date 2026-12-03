@@ -35,7 +35,7 @@ def _detect_local_lan_ips():
 
 def read_secret(name):
     filename = os.getenv(name + '_FILE')
-    return (Path(__file__).parent / filename).read_text(encoding='utf-8').strip() if filename else os.getenv(name, '')
+    return (Path(__file__).resolve().parents[2] / filename).read_text(encoding='utf-8').strip() if filename else os.getenv(name, '')
 
 
 def configure_access(app):

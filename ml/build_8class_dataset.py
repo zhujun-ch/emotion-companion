@@ -8,9 +8,9 @@ import re
 import shutil
 import urllib.request
 
-from emotion_data import clean_weibo_text, is_low_info_text, load_jsonl, write_jsonl
+from ml.emotion_data import clean_weibo_text, is_low_info_text, load_jsonl, write_jsonl
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 LABELS_8 = ['angry', 'fear', 'happy', 'neutral', 'sad', 'surprise', 'anxious', 'exhausted']
 LABEL_NAMES_8 = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫']

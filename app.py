@@ -6,14 +6,14 @@ import sqlite3
 import json
 from pathlib import Path
 from dotenv import load_dotenv
-from conversation_store import ConversationStore
-from chat_boundary import FIXED_REPLIES, classify_message, review_reply
-from account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
+from backend.services.chat_boundary import FIXED_REPLIES, classify_message, review_reply
+from backend.security.account_auth import AccountAuth
 from threading import Lock, Thread
-from emotion_model import EmotionPredictor
-from emotion_reference import EmotionReference
-from request_dedup import request_identity, fingerprint
-from deployment_access import _detect_local_lan_ips, configure_access, read_secret
+from ml.emotion_model import EmotionPredictor
+from backend.services.emotion_reference import EmotionReference
+from backend.storage.request_dedup import request_identity, fingerprint
+from backend.security.deployment_access import _detect_local_lan_ips, configure_access, read_secret
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -72,8 +72,8 @@ app.register_blueprint(account_auth.blueprint())
 
 if DEMO_PAGES_ENABLED:
     from functools import partial
-    from demo_pages import create_demo_pages
-    from treehole_moderation import moderate_treehole
+    from backend.api.demo_pages import create_demo_pages
+    from backend.services.treehole_moderation import moderate_treehole
 
     demo_path = DEMO_DATA_DIR / 'pages_demo.sqlite3'
     demo_path.parent.mkdir(parents=True, exist_ok=True)

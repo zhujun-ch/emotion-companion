@@ -6,9 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import app as backend
-from conversation_store import ConversationStore
-from emotion_model import EmotionPredictor
-from emotion_reference import EmotionReference
+from backend.storage.conversation_store import ConversationStore
+from ml.emotion_model import EmotionPredictor
+from backend.services.emotion_reference import EmotionReference
 
 LABELS=['愤怒','恐惧','快乐','中性','悲伤','惊奇']
 def distribution(label, value=.9):

@@ -4,14 +4,14 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from emotion_data import (
+from ml.emotion_data import (
     clean_records,
     clean_weibo_text,
     export_cleaned_dataset,
     head_tail_truncate,
     is_low_info_text,
 )
-from emotion_model import normalize_text, prepare_transformer_text
+from ml.emotion_model import normalize_text, prepare_transformer_text
 
 
 class EmotionDataCleaningTestCase(unittest.TestCase):
@@ -143,7 +143,7 @@ class EmotionDataCleaningTestCase(unittest.TestCase):
 
 class EightClassDatasetBuilderTestCase(unittest.TestCase):
     def test_extract_psyqa_statement_strips_qa_tails_and_focuses_cue(self):
-        from build_8class_dataset import EXHAUSTED_STRONG_RE, extract_psyqa_statement
+        from ml.build_8class_dataset import EXHAUSTED_STRONG_RE, extract_psyqa_statement
 
         q = '22岁女生，最近总是失眠焦虑我该怎么办？'
         d = '这段时间每天都很紧张，心里一直静不下来，请问该怎么缓解？'
@@ -159,7 +159,7 @@ class EightClassDatasetBuilderTestCase(unittest.TestCase):
         self.assertNotIn('怎么办', focused)
 
     def test_crisis_filter_and_negation_guard(self):
-        from build_8class_dataset import ANXIOUS_STRONG_RE, EXHAUSTED_STRONG_RE, _classify_psyqa_item, has_unnegated_match
+        from ml.build_8class_dataset import ANXIOUS_STRONG_RE, EXHAUSTED_STRONG_RE, _classify_psyqa_item, has_unnegated_match
 
         self.assertFalse(has_unnegated_match('虽然工作很多，但从来不会觉得心累', EXHAUSTED_STRONG_RE))
         self.assertFalse(has_unnegated_match('现在已经不焦虑了，状态很好', ANXIOUS_STRONG_RE))

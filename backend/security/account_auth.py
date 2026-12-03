@@ -9,7 +9,7 @@ import os
 
 from flask import Blueprint, abort, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
-from deployment_access import initialize_attempts, consume_attempt
+from backend.security.deployment_access import initialize_attempts, consume_attempt
 
 
 class AccountAuth:

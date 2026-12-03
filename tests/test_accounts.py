@@ -4,8 +4,8 @@ import unittest
 from unittest.mock import patch
 
 import app as backend
-from account_auth import AccountAuth
-from conversation_store import ConversationStore
+from backend.security.account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
 
 
 class AccountTests(unittest.TestCase):

@@ -9,9 +9,9 @@ from contextlib import contextmanager
 
 from flask import Flask
 
-from account_auth import AccountAuth
-from conversation_store import ConversationStore
-from demo_pages import create_demo_pages
+from backend.security.account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
+from backend.api.demo_pages import create_demo_pages
 
 
 class AccountPostTests(unittest.TestCase):

@@ -7,12 +7,12 @@ from flask import request
 from unittest.mock import patch
 import requests
 import app as backend
-from chat_boundary import classify_message
-from conversation_store import ConversationStore
+from backend.services.chat_boundary import classify_message
+from backend.storage.conversation_store import ConversationStore
 
 
 class BoundaryModelTests(unittest.TestCase):
-    @patch('chat_boundary.requests.post')
+    @patch('backend.services.chat_boundary.requests.post')
     def test_mixed_excerpt_must_be_a_proper_substring_of_user_text(self, post):
         text = '今天被批评很难受，帮我翻译说明书'
         response = post.return_value
@@ -25,7 +25,7 @@ class BoundaryModelTests(unittest.TestCase):
             self.assertEqual(classify_message(text, []), ('fallback', text))
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch('chat_boundary.requests.post')
+    @patch('backend.services.chat_boundary.requests.post')
     def test_structured_decision_sets_keep_alive_and_45s_default_timeout(self, post):
         post.return_value.json.return_value = {'message': {'content': '{"decision":"support","support_text":""}'}}
         self.assertEqual(classify_message('今天有点累', []), ('support', '今天有点累'))

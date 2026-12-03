@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import unicodedata
 
-from emotion_model import LABELS, normalize_text
+from ml.emotion_model import LABELS, normalize_text
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 
 URL_RE = re.compile(r'(?:https?://|www\.)\S+', re.IGNORECASE)
 REPOST_SPLIT_RE = re.compile(r'\s*//\s*@')
