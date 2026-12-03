@@ -1,11 +1,36 @@
 """Explicit origins, hosts and reviewer networks for local and deployed access."""
 import os
+import socket
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from time import time
 
 from flask import abort, jsonify, request
 from flask_cors import CORS
+
+
+def _detect_local_lan_ips():
+    ips = []
+
+    def _add(ip):
+        if ip and not ip.startswith('127.') and not ip.startswith('169.254.') and ip not in ips:
+            ips.append(ip)
+
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(('10.255.255.255', 1))
+            _add(sock.getsockname()[0])
+        finally:
+            sock.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            _add(info[4][0])
+    except OSError:
+        pass
+    return ips
 
 
 def read_secret(name):
@@ -25,6 +50,10 @@ def configure_access(app):
         for host in extra_hosts:
             if host not in hosts:
                 hosts.append(host)
+        if os.getenv('APP_HOST', '127.0.0.1') == '0.0.0.0':
+            for lan_ip in _detect_local_lan_ips():
+                if lan_ip not in hosts:
+                    hosts.append(lan_ip)
     networks = [ip_network(v.strip()) for v in os.getenv('REVIEWER_ALLOWED_NETWORKS', '127.0.0.0/8,::1/128').split(',') if v.strip()]
     if not origins or any('*' in value or value == 'null' or not value.startswith(('http://', 'https://')) for value in origins):
         raise RuntimeError('APP_ALLOWED_ORIGINS 必须是明确的网页来源列表')

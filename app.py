@@ -13,7 +13,7 @@ from threading import Lock, Thread
 from emotion_model import EmotionPredictor
 from emotion_reference import EmotionReference
 from request_dedup import request_identity, fingerprint
-from deployment_access import configure_access, read_secret
+from deployment_access import _detect_local_lan_ips, configure_access, read_secret
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -25,9 +25,9 @@ DEMO_PAGES_ENABLED = os.getenv('ENABLE_DEMO_PAGES') == '1'
 DEMO_DATA_DIR = BASE_DIR / os.getenv('DEMO_DATA_DIR', 'artifacts')
 
 # Train/inference share the same vocabulary, tokenizer, model config, and label mapping.
-EMOTION_MODEL_DIR = BASE_DIR / os.getenv("EMOTION_MODEL_DIR", "artifacts/emotion_macbert")
+EMOTION_MODEL_DIR = BASE_DIR / os.getenv("EMOTION_MODEL_DIR", "artifacts/emotion_macbert_8class")
 torch.set_num_threads(int(os.getenv("EMOTION_CPU_THREADS", "4")))
-print(f"正在加载六分类情绪模型 ({EMOTION_MODEL_DIR.name})...")
+print(f"正在加载情绪模型 ({EMOTION_MODEL_DIR.name})...")
 emotion_predictor = EmotionPredictor(EMOTION_MODEL_DIR)
 emotion_reference_policy = EmotionReference(emotion_predictor)
 print(f"情绪模型加载完成 ({emotion_predictor.model_name})：", ", ".join(emotion_predictor.config['label_names']))
@@ -374,9 +374,41 @@ def start_ollama_warmup():
     Thread(target=_warm, daemon=True, name="ollama-warmup").start()
 
 
+def format_startup_banner(host, port):
+    mode = '三端演示模式' if DEMO_PAGES_ENABLED else '仅对话模式'
+    client_url = os.getenv('CLIENT_URL', 'http://127.0.0.1:5173/').rstrip('/')
+    admin_url = os.getenv('ADMIN_URL', 'http://127.0.0.1:5174/')
+    lines = [
+        '=' * 64,
+        f'心屿后端服务已就绪 [{mode}] | 情绪模型: {emotion_predictor.model_name}',
+        f'  后端健康检查 : http://127.0.0.1:{port}/api/ping',
+    ]
+    if host == '0.0.0.0':
+        lan_ips = []
+        for ip in [v.strip() for v in os.getenv('APP_EXTRA_TRUSTED_HOSTS', '').split(',') if v.strip()] + _detect_local_lan_ips():
+            if ip not in lan_ips:
+                lan_ips.append(ip)
+        if lan_ips:
+            lines.append('  局域网接口   : ' + ', '.join(f'http://{ip}:{port}/api/ping' for ip in lan_ips))
+    lines.append(f'  用户端网页   : {client_url}/')
+    if DEMO_PAGES_ENABLED:
+        reviewer = os.getenv('DEMO_REVIEWER_USERNAME', 'admin')
+        lines.extend([
+            f'  管理员审核台 : {admin_url}  (在 admin/ 目录运行 npx vite --host 127.0.0.1 --port 5174)',
+            f'  同界面审核   : 登录管理端后点击「打开树洞审核」  (审核员账号: {reviewer}，默认仅本机回环访问)',
+        ])
+    lines.extend([
+        f'  提示: 直接浏览器打开 http://127.0.0.1:{port}/ 提示 404 属正常现象（根路径无网页），请使用上述界面地址。',
+        '=' * 64,
+    ])
+    return '\n'.join(lines)
+
+
 if __name__ == '__main__':
     if os.getenv('APP_ENV') == 'production':
         raise RuntimeError('生产环境请运行 serve_production.py')
+    host = os.getenv("APP_HOST", "127.0.0.1")
+    port = int(os.getenv("APP_PORT", "5000"))
     start_ollama_warmup()
-    app.run(host=os.getenv("APP_HOST", "127.0.0.1"),
-            port=int(os.getenv("APP_PORT", "5000")), debug=False)
+    print(format_startup_banner(host, port), flush=True)
+    app.run(host=host, port=port, debug=False)

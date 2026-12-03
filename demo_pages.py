@@ -13,7 +13,7 @@ from request_dedup import initialize_receipts, request_identity, fingerprint, re
 from deployment_access import initialize_attempts, consume_attempt
 
 MOODS = ('平静', '开心', '低落', '紧张', '生气', '惊喜')
-DIARY_MODEL_MOODS = ('愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇')
+DIARY_MODEL_MOODS = ('愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫')
 KINDS = ('鼓励', '倾诉')
 
 

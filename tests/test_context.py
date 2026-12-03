@@ -324,6 +324,8 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(data['counts']['悲伤'], 1)
         self.assertEqual(data['counts']['恐惧'], 1)
         self.assertEqual(data['counts']['惊奇'], 0)
+        self.assertEqual(data['counts']['焦虑'], 0)
+        self.assertEqual(data['counts']['疲惫'], 0)
         self.assertEqual(len(data['records']), 2)
         self.assertTrue(data['has_more'])
         self.assertEqual([r['source'] for r in data['records']], ['feedback', 'reference'])

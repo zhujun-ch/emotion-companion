@@ -8,12 +8,28 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-LABELS = ['angry', 'fear', 'happy', 'neutral', 'sad', 'surprise']
-LABEL_NAMES = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇']
+LABELS = ['angry', 'fear', 'happy', 'neutral', 'sad', 'surprise', 'anxious', 'exhausted']
+LABEL_NAMES = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫']
 
 def normalize_text(text):
     text = unicodedata.normalize('NFKC', text)
     return re.sub(r'\s+', ' ', re.sub(r'https?://\S+', ' ', text)).strip()
+
+
+def prepare_transformer_text(text, *, max_len=128, clean_weibo=False, head_tail=False):
+    """Prepare input text for transformer inference with optional Weibo noise cleaning and head+tail truncation."""
+    if clean_weibo:
+        from emotion_data import clean_weibo_text
+
+        cleaned, _ = clean_weibo_text(text, strip_emoji=False)
+        prepared = cleaned or normalize_text(text)
+    else:
+        prepared = normalize_text(text)
+    if head_tail:
+        from emotion_data import head_tail_truncate
+
+        prepared = head_tail_truncate(prepared, max_chars=max(16, max_len - 2))
+    return prepared
 
 def tokenize(text):
     import jieba
@@ -75,11 +91,14 @@ class EmotionPredictor:
                     x = torch.tensor([encode(tokenize(t), self.vocab, self.config['max_len']) for t in chunk], dtype=torch.long)
                     outputs.append(self.model(x))
                 else:
+                    max_len = self.config.get('max_len', 128)
+                    clean_weibo = bool(self.config.get('clean_weibo', False))
+                    head_tail = bool(self.config.get('head_tail', False))
                     encoded = self.tokenizer(
-                        [normalize_text(t) for t in chunk],
+                        [prepare_transformer_text(t, max_len=max_len, clean_weibo=clean_weibo, head_tail=head_tail) for t in chunk],
                         padding=True,
                         truncation=True,
-                        max_length=self.config.get('max_len', 128),
+                        max_length=max_len,
                         return_tensors='pt',
                     )
                     outputs.append(self.model(**encoded).logits)
@@ -91,10 +110,13 @@ class EmotionPredictor:
                 x = torch.tensor([encode(tokenize(text), self.vocab, self.config['max_len'])], dtype=torch.long)
                 logits = self.model(x)
             else:
+                max_len = self.config.get('max_len', 128)
+                clean_weibo = bool(self.config.get('clean_weibo', False))
+                head_tail = bool(self.config.get('head_tail', False))
                 encoded = self.tokenizer(
-                    [normalize_text(text)],
+                    [prepare_transformer_text(text, max_len=max_len, clean_weibo=clean_weibo, head_tail=head_tail)],
                     truncation=True,
-                    max_length=self.config.get('max_len', 128),
+                    max_length=max_len,
                     return_tensors='pt',
                 )
                 logits = self.model(**encoded).logits

@@ -5,18 +5,26 @@ import numpy as np
 import torch
 from scipy.optimize import minimize_scalar
 from sklearn.model_selection import train_test_split
-from emotion_model import EmotionPredictor,LABELS
+from emotion_data import load_jsonl
+from emotion_model import EmotionPredictor
 from train_textcnn import load,clean
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--output',default='artifacts/emotion_cnn')
+parser.add_argument('--val-jsonl',default=None)
 args=parser.parse_args()
 root=Path(__file__).resolve().parent
 out=root/args.output
 torch.set_num_threads(4)
 predictor=EmotionPredictor(out)
-rows,_=clean(load(sorted((root/'评测数据集/eval（刷榜数据集）').glob('*_labeled.txt'))))
-y=np.array([LABELS.index(r['label']) for r in rows])
+labels=list(predictor.config['labels'])
+if args.val_jsonl:
+ val_path=Path(args.val_jsonl)
+ if not val_path.is_absolute(): val_path=root/val_path
+ rows=[r for r in load_jsonl(val_path) if r.get('label') in labels]
+else:
+ rows,_=clean(load(sorted((root/'评测数据集/eval（刷榜数据集）').glob('*_labeled.txt'))))
+y=np.array([labels.index(r['label']) for r in rows])
 logits=predictor.logits_batch([r['text'] for r in rows],batch_size=64).numpy()
 fit,select=train_test_split(np.arange(len(y)),test_size=.5,stratify=y,random_state=71)
 def probs(a,t):
@@ -26,7 +34,7 @@ def nll(ids,t):
 temp=math.exp(minimize_scalar(lambda l:nll(fit,math.exp(l)),bounds=(-2,3),method='bounded').x)
 p=probs(logits[select],temp); pred=p.argmax(1); score=p.max(1); correct=pred==y[select]
 thresholds=[]; details=[]
-for k,label in enumerate(LABELS):
+for k,label in enumerate(labels):
  ids=np.where(pred==k)[0]; ids=ids[np.argsort(-score[ids])]
  candidates=[]
  for n in range(20,len(ids)+1):
