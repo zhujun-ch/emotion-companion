@@ -9,9 +9,9 @@ from contextlib import contextmanager
 
 from flask import Flask
 
-from account_auth import AccountAuth
-from conversation_store import ConversationStore
-from demo_pages import create_demo_pages
+from backend.security.account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
+from backend.api.demo_pages import create_demo_pages
 
 
 class AccountPostTests(unittest.TestCase):
@@ -143,3 +143,36 @@ class AccountPostTests(unittest.TestCase):
             columns = {row[1] for row in db.execute('PRAGMA table_info(post)')}
             self.assertNotIn('mine', columns)
             self.assertEqual(db.execute("SELECT body FROM post").fetchone()[0], '旧数据')
+
+    def test_diary_auto_classifies_mood_and_replays_without_reclassification(self):
+        with TemporaryDirectory() as directory:
+            db_path = Path(directory) / 'auto_diary.sqlite3'
+            calls = []
+
+            def classifier(text):
+                calls.append(text)
+                return ('悲伤', 0.91) if '难过' in text else ('快乐', 0.95)
+
+            app = Flask(__name__)
+            app.register_blueprint(create_demo_pages(
+                db_path, 'pw', lambda b: ('published', 'ok'),
+                diary_owner=lambda: 'diary_user', classify_diary_mood=classifier,
+            ))
+            client = app.test_client()
+            payload = {'day': '2026-11-27', 'body': '今天拿到了好消息，真开心', 'request_id': 'auto-diary-req-1'}
+            first = client.post('/api/demo/diaries', json=payload)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.json, {'ok': True, 'mood': '快乐', 'request_id': 'auto-diary-req-1'})
+            replay = client.post('/api/demo/diaries', json=payload)
+            self.assertEqual(replay.status_code, 200)
+            self.assertEqual(replay.json, {'ok': True, 'mood': '快乐', 'request_id': 'auto-diary-req-1'})
+            self.assertEqual(len(calls), 1)
+            entries = client.get('/api/demo/diaries').json
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]['mood'], '快乐')
+            updated = client.put(f"/api/demo/diaries/{entries[0]['id']}",
+                                 json={'day': '2026-11-27', 'body': '刚才遇到挫折有点难过'})
+            self.assertEqual(updated.status_code, 200)
+            self.assertEqual(updated.json, {'ok': True, 'mood': '悲伤'})
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(client.get('/api/demo/diaries').json[0]['mood'], '悲伤')

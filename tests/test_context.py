@@ -1,17 +1,18 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from flask import request
 from unittest.mock import patch
 import requests
-import app as backend
-from chat_boundary import classify_message
-from conversation_store import ConversationStore
+from backend.services.chat_boundary import FIXED_REPLIES, classify_message
+from backend.storage.conversation_store import ConflictError, ConversationStore
+from tests.helpers import make_test_app
 
 
 class BoundaryModelTests(unittest.TestCase):
-    @patch('chat_boundary.requests.post')
+    @patch('requests.Session.post')
     def test_mixed_excerpt_must_be_a_proper_substring_of_user_text(self, post):
         text = '今天被批评很难受，帮我翻译说明书'
         response = post.return_value
@@ -23,29 +24,35 @@ class BoundaryModelTests(unittest.TestCase):
             })}}
             self.assertEqual(classify_message(text, []), ('fallback', text))
 
+    @patch.dict(os.environ, {}, clear=True)
+    @patch('requests.Session.post')
+    def test_structured_decision_sets_keep_alive_and_45s_default_timeout(self, post):
+        post.return_value.json.return_value = {'message': {'content': '{"decision":"support","support_text":""}'}}
+        self.assertEqual(classify_message('今天有点累', []), ('support', '今天有点累'))
+        self.assertEqual(post.call_args.kwargs['timeout'], (3, 45.0))
+        self.assertEqual(post.call_args.kwargs['json']['keep_alive'], '30m')
+
 
 class ContextTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / 'chat.sqlite3'
-        self.store = ConversationStore(self.path)
-        self.swap = patch.object(backend, 'conversation_store', self.store)
-        self.swap.start()
-        support = patch.object(backend, 'classify_message', side_effect=lambda text, history: ('support', text))
-        support.start()
-        self.addCleanup(support.stop)
-        model_check = patch.object(backend, 'review_reply', return_value=True)
-        model_check.start()
-        self.addCleanup(model_check.stop)
-        auth = patch.object(backend.account_auth, 'current_user',
-                            side_effect=lambda: {'id': request.headers.get('X-Test-User', 'context_test')})
+        self.app, self.services = make_test_app(
+            self.path,
+            classify_fn=lambda text, history: ('support', text),
+            review_fn=lambda text, history, route, reply: True,
+        )
+        self.store = self.services.conversation_store
+        auth = patch.object(
+            self.services.account_auth, 'current_user',
+            side_effect=lambda: {'id': request.headers.get('X-Test-User', 'context_test')},
+        )
         auth.start()
         self.addCleanup(auth.stop)
-        self.client = backend.app.test_client()
+        self.client = self.app.test_client()
         self.user = 'context_test'
 
     def tearDown(self):
-        self.swap.stop()
         self.temp.cleanup()
 
     def create(self):
@@ -58,7 +65,7 @@ class ContextTests(unittest.TestCase):
 
     def test_history_is_persistent_and_scoped_to_session(self):
         one, two = self.create(), self.create()
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', return_value='我记住了。') as model:
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .8)), patch.object(self.services, 'ask_ollama', return_value='我记住了。') as model:
             self.assertEqual(self.send(one, '我的猫叫栗子').status_code, 200)
             self.assertEqual(model.call_args.args[2], [])
             result = self.send(one, '它叫什么？')
@@ -87,15 +94,15 @@ class ContextTests(unittest.TestCase):
 
     def test_boundary_routes_do_not_leak_rejected_text_into_model_context(self):
         session = self.create()
-        with patch.object(backend, 'classify_message', side_effect=[
+        with patch.object(self.services, 'classify_message', side_effect=[
             ('off_topic', '解释 TCP 三次握手'), ('urgent', '紧急测试文本'),
             ('mixed', '我很烦'), ('support', '我想说说为什么烦'),
         ]) as classify, \
-                patch.object(backend, 'ask_ollama', return_value='未通过检查的候选回复') as generate, \
-                patch.object(backend, 'review_reply', side_effect=[False, True]) as review:
+                patch.object(self.services, 'ask_ollama', return_value='未通过检查的候选回复') as generate, \
+                patch.object(self.services, 'review_reply', side_effect=[False, True]) as review:
             off_topic = self.send(session, '解释 TCP 三次握手').json
             self.assertEqual(off_topic['chat_route'], 'off_topic')
-            self.assertEqual(off_topic['reply'], backend.FIXED_REPLIES['off_topic'])
+            self.assertEqual(off_topic['reply'], FIXED_REPLIES['off_topic'])
             self.assertEqual(self.store.context(session), [])
             self.assertEqual(self.store.user_evidence(session), ([], 0))
             self.assertEqual(self.send(session, '紧急测试文本').json['chat_route'], 'urgent')
@@ -114,20 +121,22 @@ class ContextTests(unittest.TestCase):
 
     def test_boundary_timeout_leaves_no_partial_turn(self):
         session = self.create()
-        with patch.object(backend, 'classify_message', side_effect=requests.Timeout), \
-                patch.object(backend, 'ask_ollama') as generate:
+        with patch.object(self.services, 'classify_message', side_effect=requests.Timeout), \
+                patch.object(self.services, 'ask_ollama') as generate:
             self.assertEqual(self.send(session).status_code, 502)
             generate.assert_not_called()
         self.assertEqual(self.store.messages(session), [])
 
     def test_failure_does_not_save_partial_turn_and_busy_returns_conflict(self):
         session = self.create()
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', side_effect=requests.ConnectionError('test')):
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .8)), patch.object(self.services, 'ask_ollama', side_effect=requests.ConnectionError('test')):
             self.assertEqual(self.send(session).status_code, 502)
         self.assertEqual(self.store.messages(session), [])
-        lock = backend.conversation_locks[session]
-        with lock:
+        self.assertNotIn(session, self.services.conversation_locks)
+        with self.services.conversation_locks.hold(session) as acquired:
+            self.assertTrue(acquired)
             self.assertEqual(self.send(session).status_code, 409)
+        self.assertNotIn(session, self.services.conversation_locks)
 
     def test_record_migration_and_turn_storage_are_atomic(self):
         with self.store.connect() as db:
@@ -149,7 +158,7 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(mirrored.messages(session), [])
 
     def test_delete_and_legacy_client(self):
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', return_value='在听呢。'):
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .8)), patch.object(self.services, 'ask_ollama', return_value='在听呢。'):
             r = self.client.post('/api/chat', json={'text':'旧客户端测试', 'user_id':self.user})
         self.assertEqual(r.status_code, 200)
         session = r.json['session_id']
@@ -161,10 +170,10 @@ class ContextTests(unittest.TestCase):
     def test_request_receipt_replays_after_restart_and_rejects_changed_payload(self):
         session = self.create()
         payload = {'session_id': session, 'text': '今天有点累', 'request_id': 'chat-request-001'}
-        with patch.object(backend, 'ask_ollama', return_value='我在听。') as generate:
+        with patch.object(self.services, 'ask_ollama', return_value='我在听。') as generate:
             first = self.client.post('/api/chat', json=payload)
             self.assertEqual(first.status_code, 200)
-            with patch.object(backend, 'conversation_store', ConversationStore(self.path)):
+            with patch.object(self.services, 'conversation_store', ConversationStore(self.path)):
                 second = self.client.post('/api/chat', json=payload)
             self.assertEqual(first.json, second.json)
             self.assertEqual(generate.call_count, 1)
@@ -174,7 +183,6 @@ class ContextTests(unittest.TestCase):
 
     def test_independent_workers_deduplicate_inside_transaction_and_reject_stale_turn(self):
         from concurrent.futures import ThreadPoolExecutor
-        from werkzeug.exceptions import Conflict
         session = self.create()
         def commit(_):
             worker = ConversationStore(self.path)
@@ -184,7 +192,7 @@ class ContextTests(unittest.TestCase):
             results = list(pool.map(commit, range(2)))
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(self.store.messages(session)), 2)
-        with self.assertRaises(Conflict):
+        with self.assertRaises(ConflictError):
             self.store.save_turn(session, self.user, '过期上下文', '旧回复', None, None,
                 request_id='worker-request-002', content_hash='new', response={}, expected_count=0)
         self.assertEqual(len(self.store.messages(session)), 2)
@@ -196,41 +204,41 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(one.json, two.json)
         self.assertEqual(len(self.store.list(self.user)), 1)
 
-    def test_delete_missing_session_does_not_leak_lock_and_delete_cleans_lock(self):
-        backend.conversation_locks.clear()
+    def test_delete_missing_session_does_not_leak_lock_and_chat_releases_lock(self):
+        self.services.conversation_locks.clear()
         self.assertEqual(self.client.delete('/api/sessions/nonexistent-session').status_code, 404)
-        self.assertNotIn('nonexistent-session', backend.conversation_locks)
+        self.assertNotIn('nonexistent-session', self.services.conversation_locks)
         session = self.create()
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', return_value='在听。'):
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .8)), patch.object(self.services, 'ask_ollama', return_value='在听。'):
             self.assertEqual(self.send(session, '你好').status_code, 200)
-        self.assertIn(session, backend.conversation_locks)
+        self.assertNotIn(session, self.services.conversation_locks)
         self.assertEqual(self.client.delete(f'/api/sessions/{session}').status_code, 200)
-        self.assertNotIn(session, backend.conversation_locks)
+        self.assertEqual(len(self.services.conversation_locks), 0)
 
     def test_session_messages_preserves_reference_after_feedback(self):
         session = self.create()
         ref = {'version': 2, 'label': '快乐', 'candidates': ['快乐', '中性'], 'turn_count': 4, 'evidence_count': 4, 'state': 'ready', 'reason': 'ok'}
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .9)), \
-                patch.object(backend, 'ask_ollama', return_value='在听。'), \
-                patch.object(backend.emotion_reference_policy, 'assess', return_value=ref):
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .9)), \
+                patch.object(self.services, 'ask_ollama', return_value='在听。'), \
+                patch.object(self.services.emotion_reference_policy, 'assess', return_value=ref):
             for text in ('一', '二', '三', '四'):
                 resp = self.send(session, text)
                 self.assertEqual(resp.status_code, 200)
             mid = resp.json['assistant_message_id']
         self.assertEqual(self.client.post(f'/api/messages/{mid}/feedback', json={'agreed': False, 'correction': '悲伤'}).status_code, 200)
-        with patch.object(backend.emotion_reference_policy, 'assess', side_effect=AssertionError('should not overwrite feedback snapshot')):
+        with patch.object(self.services.emotion_reference_policy, 'assess', side_effect=AssertionError('should not overwrite feedback snapshot')):
             fetched = self.client.get(f'/api/sessions/{session}/messages')
             self.assertEqual(fetched.status_code, 200)
             self.assertEqual(fetched.json['messages'][-1]['emotion_reference']['label'], '快乐')
 
     def test_legacy_chat_without_session_cleans_up_empty_session_on_failure(self):
-        backend.conversation_locks.clear()
-        with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), \
-                patch.object(backend, 'ask_ollama', side_effect=requests.ConnectionError('down')):
+        self.services.conversation_locks.clear()
+        with patch.object(self.services.predictor, 'predict', return_value=('快乐', .8)), \
+                patch.object(self.services, 'ask_ollama', side_effect=requests.ConnectionError('down')):
             resp = self.client.post('/api/chat', json={'text': '今天有点难过'})
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(self.store.list(self.user), [])
-        self.assertEqual(backend.conversation_locks, {})
+        self.assertEqual(len(self.services.conversation_locks), 0)
 
     def test_standalone_store_initializes_emotion_record_table(self):
         standalone = ConversationStore(Path(self.temp.name) / 'standalone.sqlite3', save_emotion_records=True)
@@ -286,7 +294,7 @@ class ContextTests(unittest.TestCase):
     def test_emotion_stats_aggregates_sources_and_isolates_users(self):
         from datetime import datetime, timedelta, timezone
         from flask import abort
-        with patch.object(backend.account_auth, 'current_user', side_effect=lambda: abort(401)):
+        with patch.object(self.services.account_auth, 'current_user', side_effect=lambda: abort(401)):
             self.assertEqual(self.client.get('/api/emotions/stats').status_code, 401)
 
         s1 = self.create()
@@ -315,6 +323,8 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(data['counts']['悲伤'], 1)
         self.assertEqual(data['counts']['恐惧'], 1)
         self.assertEqual(data['counts']['惊奇'], 0)
+        self.assertEqual(data['counts']['焦虑'], 0)
+        self.assertEqual(data['counts']['疲惫'], 0)
         self.assertEqual(len(data['records']), 2)
         self.assertTrue(data['has_more'])
         self.assertEqual([r['source'] for r in data['records']], ['feedback', 'reference'])
@@ -323,6 +333,27 @@ class ContextTests(unittest.TestCase):
         wider = self.client.get('/api/emotions/stats?days=120&limit=10')
         self.assertEqual(wider.json['total'], 4)
         self.assertEqual(wider.json['counts']['惊奇'], 1)
+
+    def test_session_messages_refresh_does_not_overwrite_on_concurrent_new_turn(self):
+        session = self.create()
+        for idx in range(4):
+            _, mid_4 = self.store.save_turn(session, self.user, f'u{idx}', f'a{idx}', '快乐', .8, None, chat_route='support')
+
+        observed_counts = []
+
+        def concurrent_assess(previous, current, count):
+            observed_counts.append(count)
+            self.store.save_turn(session, self.user, 'u4_concurrent', 'a4_concurrent', '悲伤', .9, None, chat_route='support')
+            return {'version': 2, 'label': '悲伤', 'candidates': ['悲伤', '中性'], 'turn_count': count, 'evidence_count': 4, 'state': 'ready', 'reason': 'ok'}
+
+        with patch.object(self.services.emotion_reference_policy, 'assess', side_effect=concurrent_assess):
+            resp = self.client.get(f'/api/sessions/{session}/messages')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(observed_counts, [4])
+        turn4_msg = [m for m in resp.json['messages'] if m['id'] == mid_4][0]
+        self.assertIsNone(turn4_msg['emotion_reference'])
+        persisted = {m['id']: m for m in self.store.messages(session)}
+        self.assertIsNone(persisted[mid_4]['emotion_reference'])
 
 
 if __name__ == '__main__':

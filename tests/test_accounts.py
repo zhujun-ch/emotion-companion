@@ -1,43 +1,41 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
-import app as backend
-from account_auth import AccountAuth
-from conversation_store import ConversationStore
+from backend.security.account_auth import AccountAuth
+from backend.storage.conversation_store import ConversationStore
+from tests.helpers import make_test_app
 
 
 class AccountTests(unittest.TestCase):
     def test_independent_logins_share_history_without_trusting_user_id(self):
         with TemporaryDirectory() as directory:
-            store = ConversationStore(Path(directory) / 'chat.sqlite3')
-            AccountAuth(store.connect)
-            with patch.object(backend, 'conversation_store', store), patch.object(backend.account_auth, 'connect', store.connect):
-                web, mini, other = (backend.app.test_client() for _ in range(3))
-                credentials = {'username': 'shared_user', 'password': 'test-password'}
-                registration = web.post('/api/auth/register', json=credentials)
-                self.assertEqual(registration.status_code, 201)
-                self.assertEqual(web.post('/api/auth/register', json=credentials).status_code, 409)
-                self.assertEqual(mini.post('/api/auth/login', json=credentials | {'password': 'incorrect'}).status_code, 401)
-                login = mini.post('/api/auth/login', json=credentials)
-                stranger = other.post('/api/auth/register', json=credentials | {'username': 'other_user'})
-                owner = registration.json['user']['id']
-                self.assertEqual(login.json['user']['id'], owner)
-                self.assertNotEqual(registration.json['token'], login.json['token'])
-                web_headers, mini_headers, other_headers = (
-                    {'Authorization': 'Bearer ' + response.json['token']}
-                    for response in (registration, login, stranger)
-                )
-                session = web.post('/api/sessions', headers=web_headers, json={}).json['session']
-                store.save_turn(session['id'], owner, '测试倾诉', '测试回复', '中性', .8)
-                path = f"/api/sessions/{session['id']}/messages"
-                self.assertEqual(mini.get(path, headers=mini_headers).json['messages'][1]['content'], '测试回复')
-                self.assertEqual(other.get(path, query_string={'user_id': owner}, headers=other_headers).status_code, 404)
-                self.assertEqual(other.get(path, query_string={'user_id': owner}).status_code, 401)
-                self.assertEqual(web.post('/api/auth/logout', headers=web_headers).status_code, 200)
-                self.assertEqual(web.get(path, headers=web_headers).status_code, 401)
-                self.assertEqual(mini.get(path, headers=mini_headers).status_code, 200)
+            app, services = make_test_app(Path(directory) / 'chat.sqlite3')
+            store = services.conversation_store
+            web, mini, other = (app.test_client() for _ in range(3))
+            credentials = {'username': 'shared_user', 'password': 'test-password'}
+            registration = web.post('/api/auth/register', json=credentials)
+            self.assertEqual(registration.status_code, 201)
+            self.assertEqual(web.post('/api/auth/register', json=credentials).status_code, 409)
+            self.assertEqual(mini.post('/api/auth/login', json=credentials | {'password': 'incorrect'}).status_code, 401)
+            login = mini.post('/api/auth/login', json=credentials)
+            stranger = other.post('/api/auth/register', json=credentials | {'username': 'other_user'})
+            owner = registration.json['user']['id']
+            self.assertEqual(login.json['user']['id'], owner)
+            self.assertNotEqual(registration.json['token'], login.json['token'])
+            web_headers, mini_headers, other_headers = (
+                {'Authorization': 'Bearer ' + response.json['token']}
+                for response in (registration, login, stranger)
+            )
+            session = web.post('/api/sessions', headers=web_headers, json={}).json['session']
+            store.save_turn(session['id'], owner, '测试倾诉', '测试回复', '中性', .8)
+            path = f"/api/sessions/{session['id']}/messages"
+            self.assertEqual(mini.get(path, headers=mini_headers).json['messages'][1]['content'], '测试回复')
+            self.assertEqual(other.get(path, query_string={'user_id': owner}, headers=other_headers).status_code, 404)
+            self.assertEqual(other.get(path, query_string={'user_id': owner}).status_code, 401)
+            self.assertEqual(web.post('/api/auth/logout', headers=web_headers).status_code, 200)
+            self.assertEqual(web.get(path, headers=web_headers).status_code, 401)
+            self.assertEqual(mini.get(path, headers=mini_headers).status_code, 200)
 
 
 class CredentialTests(unittest.TestCase):
@@ -84,8 +82,10 @@ class CredentialTests(unittest.TestCase):
             db.execute('UPDATE user_login SET expires_at=0')
         self.assertEqual(self.client.get('/api/auth/me', headers=headers).status_code, 401)
 
-    def test_failed_logins_are_limited_and_no_raw_credentials_are_stored(self):
-        for _ in range(8):
+    def test_failed_logins_are_limited_and_successful_logins_do_not_lockout(self):
+        for _ in range(12):
+            self.assertEqual(self.client.post('/api/auth/login', json=self.password).status_code, 200)
+        for _ in range(10):
             self.assertEqual(self.client.post('/api/auth/login', json=self.password | {'password': 'incorrect'}).status_code, 401)
         self.assertEqual(self.client.post('/api/auth/login', json=self.password).status_code, 429)
         with self.store.connect() as db:
