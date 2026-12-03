@@ -1,10 +1,11 @@
 """Classify treehole posts for the local demo without using chat history."""
-import json
 import logging
 import re
 import unicodedata
 
 import requests
+
+from backend.services.ollama_client import OllamaClient
 
 logger = logging.getLogger(__name__)
 
@@ -46,30 +47,23 @@ review/urgent_support：表达紧迫的伤害自己或他人的风险，需要�
 禁止将负面情绪本身当作违规，也不要因为文字带有正面表达就忽略其中的违规内容。"""
 
 
-def moderate_treehole(body, base_url, model):
+def moderate_treehole(body, base_url=None, model=None, *, ollama=None):
     normalized = unicodedata.normalize('NFKC', body)
     normalized = ''.join(character for character in normalized
                          if unicodedata.category(character) != 'Cf')
     if CONTACT.search(normalized):
         return 'blocked', '检测到链接或联系方式'
 
+    client = ollama or OllamaClient(base_url=base_url, model=model)
     try:
-        response = requests.post(
-            base_url.rstrip('/') + '/api/chat',
-            json={
-                'model': model,
-                'messages': [
-                    {'role': 'system', 'content': POLICY},
-                    {'role': 'user', 'content': json.dumps({'投稿': body}, ensure_ascii=False)},
-                ],
-                'format': SCHEMA,
-                'stream': False,
-                'options': {'temperature': 0, 'num_predict': 96},
-            },
-            timeout=(2, 18),
+        decision = client.structured_chat(
+            POLICY,
+            {'投稿': body},
+            SCHEMA,
+            connect_timeout=2,
+            read_timeout=18,
+            num_predict=96,
         )
-        response.raise_for_status()
-        decision = json.loads(response.json()['message']['content'])
         if isinstance(decision, dict) and set(decision) == {'decision', 'category'}:
             outcome = OUTCOMES.get((decision['decision'], decision['category']))
             if outcome:

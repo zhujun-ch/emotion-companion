@@ -115,11 +115,16 @@ class AccessTests(unittest.TestCase):
                 self.assertEqual(client.get('/api/ping', base_url='https://10.223.43.127').status_code, 400)
 
     def test_startup_banner_includes_admin_url_without_secrets(self):
-        import app as backend
-        with patch('app._detect_local_lan_ips', return_value=['10.223.43.127']), \
-                patch.object(backend, 'DEMO_PAGES_ENABLED', True), \
-                patch.dict(os.environ, {'DEMO_REVIEWER_USERNAME': 'admin', 'DEMO_REVIEWER_PASSWORD': 'super-secret-value'}):
-            banner = backend.format_startup_banner('0.0.0.0', 5000)
+        from backend.app import format_startup_banner
+        from tests.helpers import FakePredictor, make_test_config
+        cfg = make_test_config(
+            Path('dummy.sqlite3'),
+            demo_pages_enabled=True,
+            demo_reviewer_username='admin',
+            demo_reviewer_password='super-secret-value',
+        )
+        with patch('backend.app._detect_local_lan_ips', return_value=['10.223.43.127']):
+            banner = format_startup_banner(cfg, FakePredictor(), '0.0.0.0', 5000)
         self.assertIn('http://127.0.0.1:5174/', banner)
         self.assertIn('http://127.0.0.1:5000/api/ping', banner)
         self.assertIn('http://10.223.43.127:5000/api/ping', banner)

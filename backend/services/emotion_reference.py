@@ -39,7 +39,10 @@ class EmotionReference:
             return dict(base, state='insufficient', reason='表达信息还不够，先继续聊聊')
         if self.calibration is None:
             return dict(base, state='uncertain', reason='暂不判断，分数校准尚未就绪')
-        probs = [self.predictor.probabilities(t, self.calibration['temperature']) for t in texts]
+        if hasattr(self.predictor, 'probabilities_batch'):
+            probs = self.predictor.probabilities_batch(texts, self.calibration['temperature'])
+        else:
+            probs = [self.predictor.probabilities(t, self.calibration['temperature']) for t in texts]
         # Most recent expressions matter more; no assistant utterances enter this pool.
         weights = list(range(1,len(probs)+1))
         pooled = [sum(w*p[k] for w,p in zip(weights,probs))/sum(weights) for k in range(len(probs[0]))]

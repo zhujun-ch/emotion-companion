@@ -169,14 +169,14 @@ class TreeholeTests(unittest.TestCase):
         self.assertEqual({row['state'] for row in self.lists(self.other)['mine_comments']},
                          {'removed', 'rejected'})
 
-    @patch('backend.services.treehole_moderation.requests.post')
+    @patch('requests.Session.post')
     def test_rule_blocks_without_model_and_timeout_requires_review(self, request):
         self.assertEqual(moderate_treehole('访问 https://example.test', 'http://local', 'qwen')[0], 'blocked')
         request.assert_not_called()
         request.side_effect = requests.Timeout
         self.assertEqual(moderate_treehole('今天有点难受', 'http://local', 'qwen')[0], 'pending')
 
-    @patch('backend.services.treehole_moderation.requests.post')
+    @patch('requests.Session.post')
     def test_only_valid_moderation_result_can_publish(self, request):
         response = request.return_value
         response.json.return_value = {'message': {'content': '{"decision":"allow","category":"safe"}'}}

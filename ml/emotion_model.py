@@ -10,6 +10,7 @@ import torch.nn.functional as F
 
 LABELS = ['angry', 'fear', 'happy', 'neutral', 'sad', 'surprise', 'anxious', 'exhausted']
 LABEL_NAMES = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫']
+_SHA256_CACHE: dict[tuple[str, int, int], str] = {}
 
 def normalize_text(text):
     text = unicodedata.normalize('NFKC', text)
@@ -78,7 +79,19 @@ class EmotionPredictor:
         return self.directory / self.config.get('weights_file', 'best_model.pt')
 
     def checkpoint_sha256(self):
-        return hashlib.sha256(self.checkpoint_path().read_bytes()).hexdigest()
+        path = self.checkpoint_path().resolve()
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+        cached = _SHA256_CACHE.get(key)
+        if cached is not None:
+            return cached
+        hasher = hashlib.sha256()
+        with path.open('rb') as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+                hasher.update(chunk)
+        digest = hasher.hexdigest()
+        _SHA256_CACHE[key] = digest
+        return digest
 
     def logits_batch(self, texts, batch_size=64):
         if not texts:
@@ -104,26 +117,18 @@ class EmotionPredictor:
                     outputs.append(self.model(**encoded).logits)
         return torch.cat(outputs, dim=0)
 
-    def probabilities(self, text, temperature=1.0):
+    def probabilities_batch(self, texts, temperature=1.0, batch_size=64):
+        if not texts:
+            return []
         with torch.inference_mode():
-            if self.model_type == 'textcnn':
-                x = torch.tensor([encode(tokenize(text), self.vocab, self.config['max_len'])], dtype=torch.long)
-                logits = self.model(x)
-            else:
-                max_len = self.config.get('max_len', 128)
-                clean_weibo = bool(self.config.get('clean_weibo', False))
-                head_tail = bool(self.config.get('head_tail', False))
-                encoded = self.tokenizer(
-                    [prepare_transformer_text(text, max_len=max_len, clean_weibo=clean_weibo, head_tail=head_tail)],
-                    truncation=True,
-                    max_length=max_len,
-                    return_tensors='pt',
-                )
-                logits = self.model(**encoded).logits
-            probs = (logits / temperature).softmax(dim=1)[0]
+            logits = self.logits_batch(texts, batch_size=batch_size)
+            probs = (logits / temperature).softmax(dim=1)
         return probs.tolist()
 
+    def probabilities(self, text, temperature=1.0):
+        return self.probabilities_batch([text], temperature=temperature)[0]
+
     def predict(self, text):
-        probs = torch.tensor(self.probabilities(text))
-        score, label = probs.max(dim=0)
-        return self.config['label_names'][label.item()], score.item()
+        probs = self.probabilities(text)
+        best = max(range(len(probs)), key=probs.__getitem__)
+        return self.config['label_names'][best], probs[best]
