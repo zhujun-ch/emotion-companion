@@ -3,7 +3,7 @@
     <aside>
       <div class="brand"><span class="mark">心</span><div><strong>心屿</strong><small>内容管理端</small></div></div>
       <p class="aside-label">树洞管理</p>
-      <a class="shared-feed-link" :href="sharedFeedUrl">打开同界面树洞审核 ↗</a>
+      <button v-if="token" @click="openSharedFeed">打开树洞审核 ↗</button>
       <button v-for="tab in tabs" :key="tab.id" :disabled="!token" :class="{ active: selected === tab.id }" @click="select(tab.id)">{{ tab.name }}</button>
       <small class="demo-label">课程演示 · 虚构内容</small>
     </aside>
@@ -51,9 +51,11 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
-const sharedFeedUrl = (import.meta.env.VITE_CLIENT_URL || 'http://127.0.0.1:5173') + '/#/pages/index/index?mode=treehole'
+const localAdmin = window.location.origin === 'http://127.0.0.1:5174'
+const clientUrl = import.meta.env.VITE_CLIENT_URL || (localAdmin ? 'http://127.0.0.1:5173' : window.location.origin)
+const sharedFeedUrl = new URL(clientUrl.replace(/\/$/, '') + '/#/pages/index/index?mode=treehole')
 const api = (import.meta.env.VITE_API_BASE || 'http://127.0.0.1:5000') + '/api/demo/review'
 const tabs = [{ id: 'pending', name: '待审核' }, { id: 'published', name: '已发布' }, { id: 'closed', name: '处理记录' }]
 const labels = { pending: '待审核', published: '已发布', blocked: '自动拦截', rejected: '已驳回', removed: '已下架', withdrawn: '已撤回' }
@@ -73,6 +75,33 @@ const busy = ref(false)
 const inTab = (item, tab) => tab === 'closed' ? !['pending', 'published'].includes(item.state) : item.state === tab
 const count = tab => posts.value.filter(item => inTab(item, tab)).length
 const visible = computed(() => posts.value.filter(item => inTab(item, selected.value)))
+let sharedFeedWindow
+
+function sendReviewSession() {
+  if (!sharedFeedWindow || sharedFeedWindow.closed) return
+  sharedFeedWindow.postMessage({ type: 'xinyu-treehole-review-session', token: token.value }, sharedFeedUrl.origin)
+}
+
+function receiveSharedFeedReady(event) {
+  if (event.source !== sharedFeedWindow || event.origin !== sharedFeedUrl.origin) return
+  if (event.data?.type === 'xinyu-treehole-review-ready') sendReviewSession()
+}
+
+onMounted(() => window.addEventListener('message', receiveSharedFeedReady))
+onUnmounted(() => window.removeEventListener('message', receiveSharedFeedReady))
+watch(token, next => { if (!next) sendReviewSession() })
+
+function openSharedFeed() {
+  if (!token.value) return
+  if (sharedFeedWindow && !sharedFeedWindow.closed) {
+    sharedFeedWindow.location.href = sharedFeedUrl.href
+    sharedFeedWindow.focus()
+    sendReviewSession()
+    return
+  }
+  sharedFeedWindow = window.open(sharedFeedUrl.href, '_blank')
+  if (!sharedFeedWindow) error.value = '浏览器拦截了树洞审核窗口，请允许打开新标签页后重试。'
+}
 
 async function request(path, body, { withMeta = false } = {}) {
   const response = await fetch(api + path, {
@@ -194,7 +223,6 @@ aside small, .aside-label { color: #b9d1c2; font-size: 12px; }
 aside button { display: block; width: 100%; text-align: left; background: transparent; color: #e7f0ea; margin: 7px 0; }
 aside .active { background: #436859; }
 .demo-label { margin-top: 34px; }
-.shared-feed-link { display: block; margin: 8px 0 13px; color: #e7f0ea; font-size: 13px; }
 header { display: flex; justify-content: space-between; align-items: center; min-height: 63px; background: #fff; padding: 12px 28px; border-bottom: 1px solid #dde6df; font-size: 14px; }
 .content { max-width: 1040px; margin: auto; padding: 26px; }
 .hero { background: #e1ece4; border-radius: 20px; padding: 24px 27px; }

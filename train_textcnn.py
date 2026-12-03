@@ -10,7 +10,10 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 from sklearn.metrics import accuracy_score, f1_score, classification_report, confusion_matrix
-from emotion_model import TextCNN, LABELS, LABEL_NAMES, normalize_text, tokenize, encode
+from emotion_model import TextCNN, LABELS as MODEL_LABELS, LABEL_NAMES as MODEL_LABEL_NAMES, normalize_text, tokenize, encode
+
+LABELS = MODEL_LABELS[:6]
+LABEL_NAMES = MODEL_LABEL_NAMES[:6]
 
 ROOT = Path(__file__).resolve().parent
 

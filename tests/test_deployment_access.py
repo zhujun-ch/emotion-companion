@@ -96,3 +96,32 @@ class AccessTests(unittest.TestCase):
             client = self.app()
             self.assertEqual(client.get('/api/ping', base_url='https://emotion.example.test').status_code, 200)
             self.assertEqual(client.get('/api/ping', base_url='https://10.223.43.127').status_code, 400)
+
+    def test_lan_bind_auto_trusts_detected_ip_only_outside_production(self):
+        with patch('deployment_access._detect_local_lan_ips', return_value=['10.223.43.127']):
+            with patch.dict(os.environ, {'APP_HOST': '0.0.0.0'}, clear=True):
+                client = self.app()
+                self.assertEqual(client.get('/api/ping', base_url='http://10.223.43.127').status_code, 200)
+                self.assertEqual(client.get('/api/ping', base_url='http://untrusted.test').status_code, 400)
+            prod = {
+                'APP_ENV': 'production',
+                'APP_HOST': '0.0.0.0',
+                'APP_ALLOWED_ORIGINS': 'https://emotion.example.test',
+                'APP_TRUSTED_HOSTS': 'emotion.example.test',
+                'REVIEWER_ALLOWED_NETWORKS': '127.0.0.1/32',
+            }
+            with patch.dict(os.environ, prod, clear=True):
+                client = self.app()
+                self.assertEqual(client.get('/api/ping', base_url='https://10.223.43.127').status_code, 400)
+
+    def test_startup_banner_includes_admin_url_without_secrets(self):
+        import app as backend
+        with patch('app._detect_local_lan_ips', return_value=['10.223.43.127']), \
+                patch.object(backend, 'DEMO_PAGES_ENABLED', True), \
+                patch.dict(os.environ, {'DEMO_REVIEWER_USERNAME': 'admin', 'DEMO_REVIEWER_PASSWORD': 'super-secret-value'}):
+            banner = backend.format_startup_banner('0.0.0.0', 5000)
+        self.assertIn('http://127.0.0.1:5174/', banner)
+        self.assertIn('http://127.0.0.1:5000/api/ping', banner)
+        self.assertIn('http://10.223.43.127:5000/api/ping', banner)
+        self.assertIn('admin', banner)
+        self.assertNotIn('super-secret-value', banner)

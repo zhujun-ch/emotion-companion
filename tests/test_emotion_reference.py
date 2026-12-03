@@ -95,14 +95,27 @@ class ReferenceTests(unittest.TestCase):
 
     def test_textcnn_and_macbert_bundles_load_and_match_calibration(self):
         root = Path(__file__).resolve().parent.parent
-        for folder, expected_name in (('artifacts/emotion_cnn', 'TextCNN'), ('artifacts/emotion_macbert', 'MacBERT')):
+        bundles = (
+            ('artifacts/emotion_cnn', 'TextCNN', 6),
+            ('artifacts/emotion_macbert', 'MacBERT', 6),
+            ('artifacts/emotion_macbert_8class', 'MacBERT', 8),
+        )
+        for folder, expected_name, expected_classes in bundles:
             bundle = root / folder
             predictor = EmotionPredictor(bundle)
             self.assertEqual(predictor.model_name, expected_name)
+            self.assertEqual(len(predictor.config['label_names']), expected_classes)
             label, confidence = predictor.predict('今天心情还不错，想和你说说话。')
-            self.assertIn(label, LABELS)
+            self.assertIn(label, predictor.config['label_names'])
             self.assertTrue(0.0 <= confidence <= 1.0)
             ref = EmotionReference(predictor)
             self.assertIsNotNone(ref.calibration)
+            if expected_classes == 8:
+                self.assertIn('焦虑', predictor.config['label_names'])
+                self.assertIn('疲惫', predictor.config['label_names'])
+                anx_label, _ = predictor.predict('明天就要答辩了，紧张得手心冒汗睡不着')
+                exh_label, _ = predictor.predict('最近身心俱疲，精力彻底被掏空了')
+                self.assertEqual(anx_label, '焦虑')
+                self.assertEqual(exh_label, '疲惫')
 
 if __name__=='__main__': unittest.main()

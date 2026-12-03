@@ -46,3 +46,8 @@ _build/
 /ollama/
 /frontend/
 /.local-workspace/
+
+# Raw evaluation dataset (local only)
+/评测数据集/
+.DS_Store
+
