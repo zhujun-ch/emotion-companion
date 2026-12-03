@@ -84,8 +84,10 @@ class CredentialTests(unittest.TestCase):
             db.execute('UPDATE user_login SET expires_at=0')
         self.assertEqual(self.client.get('/api/auth/me', headers=headers).status_code, 401)
 
-    def test_failed_logins_are_limited_and_no_raw_credentials_are_stored(self):
-        for _ in range(8):
+    def test_failed_logins_are_limited_and_successful_logins_do_not_lockout(self):
+        for _ in range(12):
+            self.assertEqual(self.client.post('/api/auth/login', json=self.password).status_code, 200)
+        for _ in range(10):
             self.assertEqual(self.client.post('/api/auth/login', json=self.password | {'password': 'incorrect'}).status_code, 401)
         self.assertEqual(self.client.post('/api/auth/login', json=self.password).status_code, 429)
         with self.store.connect() as db:

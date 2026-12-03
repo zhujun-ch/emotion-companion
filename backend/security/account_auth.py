@@ -9,7 +9,13 @@ import os
 
 from flask import Blueprint, abort, jsonify, request
 from werkzeug.security import check_password_hash, generate_password_hash
-from backend.security.deployment_access import initialize_attempts, consume_attempt
+from backend.security.deployment_access import (
+    check_attempt_limit,
+    clear_user_attempts,
+    consume_attempt,
+    initialize_attempts,
+    record_failed_attempt,
+)
 
 
 class AccountAuth:
@@ -73,18 +79,21 @@ class AccountAuth:
             if not isinstance(password, str) or not 8 <= len(password) <= 128:
                 abort(400, '密码须为 8 至 128 个字符')
             username = username.strip().lower()
-            consume_attempt(self.connect, 'account', username)
             device = data.get('device_label', '心屿客户端')
             if not isinstance(device, str) or not 1 <= len(device.strip()) <= 64:
                 abort(400, '设备名称须为 1 至 64 个字符')
             if registering:
+                consume_attempt(self.connect, 'account', username)
                 user_id = uuid4().hex
                 password_hash = generate_password_hash(password)
             else:
+                check_attempt_limit(self.connect, 'account', username)
                 with self.connect() as db:
                     row = db.execute('SELECT id, password_hash FROM user_account WHERE username = ?', (username,)).fetchone()
                 if row is None or not check_password_hash(row['password_hash'], password):
+                    record_failed_attempt(self.connect, 'account', username)
                     abort(401, '账号或密码错误')
+                clear_user_attempts(self.connect, 'account', username)
                 user_id = row['id']
             token = token_urlsafe(32)
             now = int(time())
@@ -152,11 +161,13 @@ class AccountAuth:
             password = data.get('new_password')
             if not isinstance(password, str) or not 8 <= len(password) <= 128:
                 abort(400, '新密码须为 8 至 128 个字符')
-            consume_attempt(self.connect, 'password', owner)
+            check_attempt_limit(self.connect, 'password', owner)
             with self.connect() as db:
                 row = db.execute('SELECT password_hash FROM user_account WHERE id=?', (owner,)).fetchone()
             if row is None or not check_password_hash(row['password_hash'], data['current_password']):
+                record_failed_attempt(self.connect, 'password', owner)
                 abort(401, '当前密码不正确')
+            clear_user_attempts(self.connect, 'password', owner)
             new_hash = generate_password_hash(password)
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')

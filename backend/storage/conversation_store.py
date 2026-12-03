@@ -5,14 +5,20 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from backend.time_utils import BEIJING_TZ, beijing_today, utc_now_iso
 from ml.emotion_model import LABEL_NAMES
 from backend.storage.request_dedup import initialize_receipts, receipt, remember
 
 
+class ConflictError(RuntimeError):
+    """Raised when a concurrent write invalidates the expected conversation revision."""
+
+
 class ConversationStore:
-    def __init__(self, path, save_emotion_records=False):
+    def __init__(self, path, save_emotion_records=False, label_names=None):
         self.path = Path(path)
         self.save_emotion_records = save_emotion_records
+        self.label_names = tuple(label_names) if label_names is not None else tuple(LABEL_NAMES)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
@@ -70,7 +76,7 @@ class ConversationStore:
 
     @staticmethod
     def now():
-        return datetime.now(timezone.utc).isoformat(timespec='microseconds')
+        return utc_now_iso()
 
     def create(self, user_id, request_id=None, content_hash=None):
         now = self.now()
@@ -230,8 +236,7 @@ class ConversationStore:
                 raise LookupError('Conversation no longer exists')
             count = db.execute('SELECT COUNT(*) FROM chat_message WHERE session_id=?', (session_id,)).fetchone()[0]
             if expected_count is not None and expected_count != count:
-                from flask import abort
-                abort(409, '对话已有新消息，请刷新后重试')
+                raise ConflictError('对话已有新消息，请刷新后重试')
             user_message = db.execute('INSERT INTO chat_message(session_id,role,content,created_at,chat_route,model_text) VALUES (?, ?, ?, ?, ?, ?)',
                                       (session_id, 'user', text, now, chat_route, model_text))
             assistant_message = db.execute('''INSERT INTO chat_message(session_id,role,content,emotion,confidence,created_at,emotion_reference,chat_route)
@@ -249,12 +254,11 @@ class ConversationStore:
             return user_message.lastrowid, assistant_message.lastrowid
 
     def emotion_stats(self, user_id, days=90, detail_limit=200):
-        beijing_tz = timezone(timedelta(hours=8))
-        today_bj = datetime.now(beijing_tz).date()
+        today_bj = beijing_today()
         start_day_bj = today_bj - timedelta(days=days - 1)
         first_day = start_day_bj.isoformat()
         last_day = today_bj.isoformat()
-        utc_lower = datetime.combine(start_day_bj, datetime.min.time(), tzinfo=beijing_tz).astimezone(timezone.utc).isoformat(timespec='microseconds')
+        utc_lower = datetime.combine(start_day_bj, datetime.min.time(), tzinfo=BEIJING_TZ).astimezone(timezone.utc).isoformat(timespec='microseconds')
         with self.connect() as db:
             rows = db.execute('''SELECT a.id, a.session_id, s.title AS session_title, a.emotion, a.confidence,
                 a.emotion_reference, a.created_at, f.agreed, f.correction,
@@ -267,28 +271,29 @@ class ConversationStore:
                 WHERE s.user_id=? AND a.role='assistant' AND a.chat_route IN ('support', 'mixed')
                   AND a.created_at>=?
                 ORDER BY a.id DESC''', (user_id, utc_lower)).fetchall()
-        counts = {label: 0 for label in LABEL_NAMES}
+        labels = self.label_names
+        counts = {label: 0 for label in labels}
         daily_map = {}
         records = []
         total = 0
         for row in rows:
             if row['agreed'] == 0:
-                if row['correction'] in LABEL_NAMES:
+                if row['correction'] in labels:
                     emotion, source = row['correction'], 'feedback'
                 else:
                     continue
             else:
                 ref = json.loads(row['emotion_reference']) if row['emotion_reference'] else None
-                if ref and ref.get('state') == 'ready' and ref.get('label') in LABEL_NAMES:
+                if ref and ref.get('state') == 'ready' and ref.get('label') in labels:
                     emotion, source = ref['label'], 'reference'
-                elif row['emotion'] in LABEL_NAMES:
+                elif row['emotion'] in labels:
                     emotion, source = row['emotion'], 'model'
                 else:
                     continue
             dt = datetime.fromisoformat(row['created_at'])
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            day = dt.astimezone(beijing_tz).date().isoformat()
+            day = dt.astimezone(BEIJING_TZ).date().isoformat()
             if not (first_day <= day <= last_day):
                 continue
             total += 1
@@ -309,7 +314,7 @@ class ConversationStore:
                 })
         return {
             'days': days,
-            'labels': list(LABEL_NAMES),
+            'labels': list(labels),
             'total': total,
             'counts': counts,
             'daily': [{'day': day, 'counts': daily_map[day]} for day in sorted(daily_map)],

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import requests
 import app as backend
 from backend.services.chat_boundary import classify_message
-from backend.storage.conversation_store import ConversationStore
+from backend.storage.conversation_store import ConflictError, ConversationStore
 
 
 class BoundaryModelTests(unittest.TestCase):
@@ -134,9 +134,11 @@ class ContextTests(unittest.TestCase):
         with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', side_effect=requests.ConnectionError('test')):
             self.assertEqual(self.send(session).status_code, 502)
         self.assertEqual(self.store.messages(session), [])
-        lock = backend.conversation_locks[session]
-        with lock:
+        self.assertNotIn(session, backend.conversation_locks)
+        with backend.conversation_locks.hold(session) as acquired:
+            self.assertTrue(acquired)
             self.assertEqual(self.send(session).status_code, 409)
+        self.assertNotIn(session, backend.conversation_locks)
 
     def test_record_migration_and_turn_storage_are_atomic(self):
         with self.store.connect() as db:
@@ -183,7 +185,6 @@ class ContextTests(unittest.TestCase):
 
     def test_independent_workers_deduplicate_inside_transaction_and_reject_stale_turn(self):
         from concurrent.futures import ThreadPoolExecutor
-        from werkzeug.exceptions import Conflict
         session = self.create()
         def commit(_):
             worker = ConversationStore(self.path)
@@ -193,7 +194,7 @@ class ContextTests(unittest.TestCase):
             results = list(pool.map(commit, range(2)))
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(self.store.messages(session)), 2)
-        with self.assertRaises(Conflict):
+        with self.assertRaises(ConflictError):
             self.store.save_turn(session, self.user, '过期上下文', '旧回复', None, None,
                 request_id='worker-request-002', content_hash='new', response={}, expected_count=0)
         self.assertEqual(len(self.store.messages(session)), 2)
@@ -205,16 +206,16 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(one.json, two.json)
         self.assertEqual(len(self.store.list(self.user)), 1)
 
-    def test_delete_missing_session_does_not_leak_lock_and_delete_cleans_lock(self):
+    def test_delete_missing_session_does_not_leak_lock_and_chat_releases_lock(self):
         backend.conversation_locks.clear()
         self.assertEqual(self.client.delete('/api/sessions/nonexistent-session').status_code, 404)
         self.assertNotIn('nonexistent-session', backend.conversation_locks)
         session = self.create()
         with patch.object(backend, 'predict_emotion', return_value=('快乐', .8)), patch.object(backend, 'ask_ollama', return_value='在听。'):
             self.assertEqual(self.send(session, '你好').status_code, 200)
-        self.assertIn(session, backend.conversation_locks)
-        self.assertEqual(self.client.delete(f'/api/sessions/{session}').status_code, 200)
         self.assertNotIn(session, backend.conversation_locks)
+        self.assertEqual(self.client.delete(f'/api/sessions/{session}').status_code, 200)
+        self.assertEqual(len(backend.conversation_locks), 0)
 
     def test_session_messages_preserves_reference_after_feedback(self):
         session = self.create()
@@ -239,7 +240,7 @@ class ContextTests(unittest.TestCase):
             resp = self.client.post('/api/chat', json={'text': '今天有点难过'})
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(self.store.list(self.user), [])
-        self.assertEqual(backend.conversation_locks, {})
+        self.assertEqual(len(backend.conversation_locks), 0)
 
     def test_standalone_store_initializes_emotion_record_table(self):
         standalone = ConversationStore(Path(self.temp.name) / 'standalone.sqlite3', save_emotion_records=True)
