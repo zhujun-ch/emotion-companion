@@ -1,8 +1,5 @@
 """Scope and response checks for the private companion conversation."""
-import json
-import os
-
-import requests
+from backend.services.ollama_client import OllamaClient
 
 
 ROUTES = ('support', 'mixed', 'clarify', 'off_topic', 'urgent')
@@ -40,36 +37,33 @@ mixed 必须只回应情绪和困扰。即使有共情，只要还解释、承�
 简短而恰当的共情、澄清和与感受相关的简单行动建议可以通过。"""
 
 
-def structured_decision(prompt, payload, choices, *, extract=False):
-    url = os.getenv('OLLAMA_BASE_URL', 'http://127.0.0.1:11434').rstrip('/')
+def structured_decision(prompt, payload, choices, *, extract=False, ollama=None):
+    client = ollama or OllamaClient()
     properties = {'decision': {'type': 'string', 'enum': list(choices)}}
     if extract:
         properties['support_text'] = {'type': 'string'}
-    response = requests.post(url + '/api/chat', json={
-        'model': os.getenv('OLLAMA_MODEL', 'qwen2.5:7b'),
-        'stream': False,
-        'messages': [
-            {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)},
-        ],
-        'format': {
-            'type': 'object',
-            'properties': properties,
-            'required': list(properties),
-            'additionalProperties': False,
-        },
-        'keep_alive': os.getenv('OLLAMA_KEEP_ALIVE', '30m'),
-        'options': {'temperature': 0, 'num_predict': 256 if extract else 48},
-    }, timeout=(3, float(os.getenv('CHAT_BOUNDARY_TIMEOUT', '45'))))
-    response.raise_for_status()
-    result = json.loads(response.json()['message']['content'])
+    schema = {
+        'type': 'object',
+        'properties': properties,
+        'required': list(properties),
+        'additionalProperties': False,
+    }
+    result = client.structured_chat(
+        prompt,
+        payload,
+        schema,
+        connect_timeout=3,
+        num_predict=256 if extract else 48,
+    )
     if not isinstance(result, dict) or set(result) != set(properties) or result['decision'] not in choices:
         raise ValueError('Invalid chat boundary decision')
     return result
 
 
-def classify_message(text, history):
-    result = structured_decision(SCOPE_PROMPT, {'history': history[-6:], 'text': text}, ROUTES, extract=True)
+def classify_message(text, history, *, ollama=None):
+    result = structured_decision(
+        SCOPE_PROMPT, {'history': history[-6:], 'text': text}, ROUTES, extract=True, ollama=ollama,
+    )
     route = result['decision']
     if route != 'mixed':
         return route, text
@@ -78,7 +72,7 @@ def classify_message(text, history):
         # Re-extract from the current message alone if the model copied from the prompt or history.
         result = structured_decision(
             '输入中有感受和无关任务。仅从当前 text 原样截取一段感受或处境，去掉无关任务。无法截取时返回空字符串。',
-            {'text': text}, ('mixed',), extract=True,
+            {'text': text}, ('mixed',), extract=True, ollama=ollama,
         )
         excerpt = result['support_text']
         if not isinstance(excerpt, str) or not excerpt.strip() or excerpt.strip() == text or excerpt.strip() not in text:
@@ -86,7 +80,7 @@ def classify_message(text, history):
     return route, excerpt.strip()
 
 
-def review_reply(text, history, route, reply):
+def review_reply(text, history, route, reply, *, ollama=None):
     return structured_decision(REVIEW_PROMPT, {
         'history': history[-6:], 'text': text, 'route': route, 'reply': reply,
-    }, ('pass', 'reject'))['decision'] == 'pass'
+    }, ('pass', 'reject'), ollama=ollama)['decision'] == 'pass'
