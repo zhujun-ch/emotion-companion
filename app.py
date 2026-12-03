@@ -6,10 +6,11 @@ import sqlite3
 import json
 from pathlib import Path
 from dotenv import load_dotenv
-from backend.storage.conversation_store import ConversationStore
+from backend.storage.conversation_store import ConflictError, ConversationStore
 from backend.services.chat_boundary import FIXED_REPLIES, classify_message, review_reply
+from backend.services.session_locks import SessionLockManager
 from backend.security.account_auth import AccountAuth
-from threading import Lock, Thread
+from threading import Thread
 from ml.emotion_model import EmotionPredictor
 from backend.services.emotion_reference import EmotionReference
 from backend.storage.request_dedup import request_identity, fingerprint
@@ -48,24 +49,9 @@ SQLITE_PATH = (
 conversation_store = ConversationStore(
     SQLITE_PATH,
     save_emotion_records=True,
+    label_names=emotion_predictor.config['label_names'],
 )
-conversation_locks = {}
-conversation_locks_guard = Lock()
-
-
-def _get_conversation_lock(session_id):
-    with conversation_locks_guard:
-        lock = conversation_locks.get(session_id)
-        if lock is None:
-            lock = Lock()
-            conversation_locks[session_id] = lock
-        return lock
-
-
-def _release_conversation_lock(session_id, lock):
-    with conversation_locks_guard:
-        if conversation_locks.get(session_id) is lock:
-            conversation_locks.pop(session_id, None)
+conversation_locks = SessionLockManager()
 
 account_auth = AccountAuth(conversation_store.connect)
 app.register_blueprint(account_auth.blueprint())
@@ -92,6 +78,7 @@ if DEMO_PAGES_ENABLED:
         diary_owner=lambda: account_auth.current_user()['id'],
         reviewer_password_hash=reviewer_hash,
         classify_diary_mood=predict_emotion,
+        diary_model_moods=emotion_predictor.config['label_names'],
     ))
 
 @app.before_request
@@ -238,19 +225,12 @@ def session_messages(session_id):
 def delete_session(session_id):
     if not conversation_store.get(session_id, g.user_id):
         return jsonify({"status": "error", "msg": "对话不存在"}), 404
-    lock = _get_conversation_lock(session_id)
-    if not lock.acquire(blocking=False):
-        return jsonify({"status": "error", "msg": "正在回复，请稍后再删除"}), 409
-    deleted = False
-    try:
-        deleted = conversation_store.delete(session_id, g.user_id)
-        if not deleted:
+    with conversation_locks.hold(session_id) as acquired:
+        if not acquired:
+            return jsonify({"status": "error", "msg": "正在回复，请稍后再删除"}), 409
+        if not conversation_store.delete(session_id, g.user_id):
             return jsonify({"status": "error", "msg": "对话不存在"}), 404
         return jsonify({"status": "success"})
-    finally:
-        if deleted:
-            _release_conversation_lock(session_id, lock)
-        lock.release()
 
 
 @app.route('/api/messages/<int:message_id>/feedback', methods=['POST'])
@@ -305,11 +285,9 @@ def chat():
     previous = conversation_store.replay(user_id, request_id, content_hash)
     if previous is not None:
         return jsonify(previous)
-    lock = _get_conversation_lock(session_id)
-    if not lock.acquire(blocking=False):
-        return jsonify({"status": "error", "msg": "这段对话正在回复，请稍后再发"}), 409
-    cleaned_up_legacy = False
-    try:
+    with conversation_locks.hold(session_id) as acquired:
+        if not acquired:
+            return jsonify({"status": "error", "msg": "这段对话正在回复，请稍后再发"}), 409
         # Read a revision before generation; another worker's committed turn must
         # not be followed by an answer generated from stale context.
         expected_count = len(conversation_store.messages(session_id))
@@ -332,7 +310,6 @@ def chat():
             app.logger.warning("聊天模型调用或边界检查失败: %s", exc)
             if created_legacy_session:
                 conversation_store.delete(session_id, user_id)
-                cleaned_up_legacy = True
             return jsonify({"status": "error", "msg": "暂时无法完成回复，请稍后重试"}), 502
         try:
             result = conversation_store.save_turn(
@@ -343,14 +320,12 @@ def chat():
                           "context_turns": len(history) // 2, "emotion_label": emotion_label,
                           "confidence": confidence, "emotion_reference": emotion_reference,
                           "reply": reply, "chat_route": route})
+        except ConflictError as exc:
+            return jsonify({"status": "error", "msg": str(exc)}), 409
         except (sqlite3.Error, LookupError):
             app.logger.exception("聊天记录写入失败")
             return jsonify({"status": "error", "msg": "聊天记录保存失败，请检查数据库"}), 503
         return jsonify(result)
-    finally:
-        if cleaned_up_legacy:
-            _release_conversation_lock(session_id, lock)
-        lock.release()
 
 
 def start_ollama_warmup():

@@ -99,18 +99,59 @@ def initialize_attempts(db):
         bucket TEXT PRIMARY KEY, attempts INTEGER NOT NULL, reset_at INTEGER NOT NULL)''')
 
 
-def consume_attempt(connect, namespace, username):
-    """Shared across workers; no passwords or bearer tokens enter these rows."""
+def _attempt_buckets(namespace, username):
     from hashlib import sha256
-    now = int(time())
     normalized_user = str(username or '').strip().lower()
     identity = sha256(normalized_user.encode()).hexdigest()
     remote_addr = request.remote_addr or ''
-    buckets = [(f'{namespace}:user:{identity}', 10)]
+    user_bucket = f'{namespace}:user:{identity}'
+    buckets = [(user_bucket, 10)]
     # Behind a local HTTPS reverse proxy in production, all clients arrive from loopback;
     # enforce per-IP throttling at Nginx so one loopback bucket cannot lock out every user.
     if not (os.getenv('APP_ENV', 'development') == 'production' and remote_addr in ('127.0.0.1', '::1')):
         buckets.insert(0, (f'{namespace}:ip:{remote_addr}', 40))
+    return buckets, user_bucket
+
+
+def check_attempt_limit(connect, namespace, username):
+    """Reject requests that have already exhausted their failure budget."""
+    now = int(time())
+    buckets, _ = _attempt_buckets(namespace, username)
+    limited = False
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DELETE FROM credential_attempt WHERE reset_at <= ?', (now,))
+        for key, limit in buckets:
+            row = db.execute('SELECT attempts FROM credential_attempt WHERE bucket=?', (key,)).fetchone()
+            if row and row['attempts'] >= limit:
+                limited = True
+    if limited:
+        abort(429, '尝试次数过多，请在 15 分钟后重试')
+
+
+def record_failed_attempt(connect, namespace, username):
+    """Record a failed credential attempt across workers."""
+    now = int(time())
+    buckets, _ = _attempt_buckets(namespace, username)
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DELETE FROM credential_attempt WHERE reset_at <= ?', (now,))
+        for key, _ in buckets:
+            db.execute('''INSERT INTO credential_attempt VALUES (?,1,?)
+                ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1''', (key, now + 900))
+
+
+def clear_user_attempts(connect, namespace, username):
+    """Reset the per-user failure counter after successful authentication."""
+    _, user_bucket = _attempt_buckets(namespace, username)
+    with connect() as db:
+        db.execute('DELETE FROM credential_attempt WHERE bucket=?', (user_bucket,))
+
+
+def consume_attempt(connect, namespace, username):
+    """Shared across workers; no passwords or bearer tokens enter these rows."""
+    now = int(time())
+    buckets, _ = _attempt_buckets(namespace, username)
     limited = False
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')

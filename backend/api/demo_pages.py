@@ -10,15 +10,23 @@ import sqlite3
 from flask import Blueprint, abort, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
 from backend.storage.request_dedup import initialize_receipts, request_identity, fingerprint, receipt, remember
-from backend.security.deployment_access import initialize_attempts, consume_attempt
+from backend.security.deployment_access import (
+    check_attempt_limit,
+    clear_user_attempts,
+    initialize_attempts,
+    record_failed_attempt,
+)
+from backend.time_utils import beijing_today, utc_now_iso
+from ml.emotion_model import LABEL_NAMES
 
 MOODS = ('平静', '开心', '低落', '紧张', '生气', '惊喜')
-DIARY_MODEL_MOODS = ('愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫')
+DIARY_MODEL_MOODS = tuple(LABEL_NAMES)
 KINDS = ('鼓励', '倾诉')
 
 
-def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, reviewer_username='admin', reviewer_password_hash=None, classify_diary_mood=None):
+def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, reviewer_username='admin', reviewer_password_hash=None, classify_diary_mood=None, diary_model_moods=None):
     pages = Blueprint('demo_pages', __name__, url_prefix='/api/demo')
+    allowed_model_moods = tuple(diary_model_moods) if diary_model_moods is not None else DIARY_MODEL_MOODS
     password_hash = reviewer_password_hash or generate_password_hash(reviewer_password)
     # Use the configured credential to invalidate reviewer sessions on rotation.
     session_key = reviewer_password_hash or reviewer_password
@@ -91,7 +99,7 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
         if 'parent_comment_id' not in comment_columns:
             db.execute('ALTER TABLE post_comment ADD COLUMN parent_comment_id INTEGER REFERENCES post_comment(id)')
         if db.execute('INSERT OR IGNORE INTO demo_seed VALUES (1)').rowcount:
-            today = date.today()
+            today = beijing_today()
             db.executemany(
                 'INSERT INTO post(kind, body, state, reason, day) VALUES (?, ?, ?, ?, ?)',
                 [
@@ -203,7 +211,7 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
             raw_mood = data.get('mood')
             if raw_mood is None:
                 mood = '中性'
-            elif raw_mood in MOODS or raw_mood in DIARY_MODEL_MOODS:
+            elif raw_mood in MOODS or raw_mood in allowed_model_moods:
                 mood = raw_mood
             else:
                 abort(400, '请选择心情')
@@ -362,10 +370,10 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
             previous = receipt(db, owner, 'post', request_id, content_hash)
             if previous is not None:
                 return jsonify(previous)
-            created_at = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+            created_at = utc_now_iso()
             item_id = db.execute(
                 'INSERT INTO post(kind, body, state, reason, day, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (kind, body, state, reason, date.today().isoformat(), owner, created_at),
+                (kind, body, state, reason, beijing_today().isoformat(), owner, created_at),
             ).lastrowid
             audit(db, item_id, '系统', 'auto', state, reason)
             result = remember(db, owner, 'post', request_id, content_hash, dict(id=item_id, state=state, reason=reason))
@@ -397,10 +405,10 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
             previous = receipt(db, owner, 'comment', request_id, content_hash)
             if previous is not None:
                 return jsonify(previous)
-            created_at = datetime.now(timezone.utc).isoformat(timespec='microseconds')
+            created_at = utc_now_iso()
             inserted = db.execute(f'''INSERT INTO post_comment(post_id, body, state, reason, day, author, parent_comment_id, user_id, created_at)
                 SELECT id, ?, ?, ?, ?, '', ?, ?, ? FROM ({published_target})''',
-                (body, state, reason, date.today().isoformat(), parent_id, owner, created_at, *target))
+                (body, state, reason, beijing_today().isoformat(), parent_id, owner, created_at, *target))
             if not inserted.rowcount:
                 abort(409, '回复对象状态已变化，请刷新')
             comment_id = inserted.lastrowid
@@ -443,10 +451,13 @@ def create_demo_pages(path, reviewer_password, moderate_post, *, diary_owner, re
     def login():
         data = payload()
         supplied = data.get('password')
-        consume_attempt(database, 'reviewer', str(data.get('username') or '').strip())
+        username = str(data.get('username') or '').strip()
+        check_attempt_limit(database, 'reviewer', username)
         if (data.get('username') != reviewer_username or not isinstance(supplied, str)
                 or len(supplied) > 128 or not check_password_hash(password_hash, supplied)):
+            record_failed_attempt(database, 'reviewer', username)
             abort(401, '账号或口令不正确')
+        clear_user_attempts(database, 'reviewer', username)
         token = token_urlsafe(32)
         now = time()
         with database() as db:
