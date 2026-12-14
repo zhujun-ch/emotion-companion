@@ -14,8 +14,6 @@ def ask_ollama(user_text, emotion_label, history=None, *, bounded=False):
 
 def main():
     logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s in %(name)s: %(message)s')
-    if os.getenv('APP_ENV') == 'production':
-        raise RuntimeError('生产环境请运行 serve_production.py')
     config = AppConfig.from_env()
     application = create_app(config)
     services = application.extensions['xinyu']
