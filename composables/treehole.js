@@ -18,6 +18,21 @@ export async function treeholeRequest(path, method = 'GET', data) {
 
 export const reviewerToken = ref('')
 
+// #ifdef H5
+if (typeof window !== 'undefined' && window.opener) {
+  const localClient = window.location.origin === 'http://127.0.0.1:5173'
+  const adminOrigin = new URL(import.meta.env.VITE_ADMIN_URL || (localClient ? 'http://127.0.0.1:5174' : window.location.origin)).origin
+  const adminWindow = window.opener
+  window.addEventListener('message', event => {
+    if (event.source !== adminWindow || event.origin !== adminOrigin) return
+    if (event.data?.type === 'xinyu-treehole-review-session' && typeof event.data.token === 'string') {
+      reviewerToken.value = event.data.token
+    }
+  })
+  adminWindow.postMessage({ type: 'xinyu-treehole-review-ready' }, adminOrigin)
+}
+// #endif
+
 export async function reviewRequest(path, method = 'GET', data) {
   const token = reviewerToken.value
   try {

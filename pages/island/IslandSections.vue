@@ -87,18 +87,9 @@
           <button v-if="reviewerToken" :class="{ selected: feedTab === 'audit' }" @click="setFeedTab('audit')">处理记录</button>
           <button :disabled="loading || busy" @click="refresh">刷新</button>
         </view>
-        <view class="island-review-entry">
-          <text v-if="reviewerToken">管理员模式</text>
-          <button v-if="reviewerToken" :disabled="busy" @click="logoutReviewer">退出管理</button>
-          <button v-else @click="showReviewerLogin = !showReviewerLogin">{{ showReviewerLogin ? '收起登录' : '管理员登录' }}</button>
-        </view>
-        <view v-if="showReviewerLogin && !reviewerToken" class="island-card">
-          <view class="island-card-title">树洞管理员登录</view>
-          <input v-model.trim="reviewerName" class="island-review-input" maxlength="40" placeholder="审核员账号" />
-          <input v-model="reviewerPassword" class="island-review-input" password maxlength="120" placeholder="演示口令" />
-          <view class="island-actions">
-            <button class="island-primary" :disabled="busy || !reviewerName || !reviewerPassword" @click="loginReviewer">登录</button>
-          </view>
+        <view v-if="reviewerToken" class="island-review-entry">
+          <text>管理员模式</text>
+          <button :disabled="busy" @click="exitReviewMode">退出管理</button>
         </view>
         <template v-if="feedTab === 'audit' && reviewerToken">
           <view v-if="!reviewHistory.length && !loading" class="island-empty">暂无处理记录。</view>
@@ -224,9 +215,6 @@ const diaries = ref([])
 const chatEmotionStats = ref(null)
 const posts = ref({ public: [], mine: [], mine_comments: [] })
 const feedTab = ref('public')
-const showReviewerLogin = ref(false)
-const reviewerName = ref('admin')
-const reviewerPassword = ref('')
 const pendingPosts = ref([])
 const reviewHistory = ref([])
 const reviewTarget = ref(null)
@@ -554,23 +542,8 @@ function setFeedTab(tab) {
   reviewTarget.value = null
   refresh()
 }
-function loginReviewer() {
-  return mutate(async () => {
-    const { token, role } = await reviewRequest('/login', 'POST', {
-      username: reviewerName.value,
-      password: reviewerPassword.value,
-    })
-    if (role !== 'reviewer' || !token) throw new Error('账号没有树洞审核权限')
-    reviewerToken.value = token
-    reviewerPassword.value = ''
-    showReviewerLogin.value = false
-  })
-}
-function logoutReviewer() {
-  return mutate(async () => {
-    await reviewRequest('/logout', 'POST')
-    reviewerToken.value = ''
-  })
+function exitReviewMode() {
+  reviewerToken.value = ''
 }
 function prepareReview(id, action, type = 'post') {
   reviewReason.value = ''

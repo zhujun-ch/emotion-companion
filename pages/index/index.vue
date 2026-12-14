@@ -223,6 +223,8 @@ const moods = [
   { name: '悲伤', icon: '☂', color: '#699fc4', bg: '#e4f0f7', text: '今天觉得有些难过，想找人倾诉。' },
   { name: '愤怒', icon: '⚡', color: '#cc767a', bg: '#fcebeb', text: '有些事情让我很生气，不知道该怎么办。' },
   { name: '中性', icon: '☁', color: '#8fb5a4', bg: '#ebf3f0', text: '今天和平常一样，想随便聊聊。' },
+  { name: '焦虑', icon: '◌', color: '#d68c59', bg: '#fbf0e8', text: '最近压力有点大，心里一直静不下来，想和你说说。' },
+  { name: '疲惫', icon: '☾', color: '#8b959e', bg: '#eef1f3', text: '最近觉得身心俱疲，什么都不想做，只想歇一会儿。' },
   { name: '惊奇', icon: '✳', color: '#b48cbd', bg: '#f5edf8', text: '刚发生了一件让我很意外的事。' },
 ]
 </script>
@@ -327,7 +329,7 @@ page {
 .welcome-h2 { font-family: "Noto Serif SC", serif; font-size: 22px; color: #536649; margin-top: 15px; font-weight: 500; }
 .welcome-p { white-space: pre-line; font-size: 11px; color: #9aa18f; margin-top: 12px; line-height: 2; }
 
-.mood-selector { display: flex; justify-content: center; gap: 27px; margin: 32px 0; }
+.mood-selector { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 24px; margin: 32px 0; }
 .mood-item { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .mood-face { width: 41px; height: 41px; border-radius: 50%; border: 1px solid; display: flex; align-items: center; justify-content: center; font-size: 20px; }
 .mood-name { font-size: 10px; color: #8c947f; }

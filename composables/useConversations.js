@@ -20,7 +20,7 @@ const isLoadingMoreSessions = ref(false)
 const hasMoreMessages = ref(false)
 const nextMessageBeforeId = ref(null)
 const isLoadingMoreMessages = ref(false)
-const correctionChoices = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '说不准']
+const correctionChoices = ['愤怒', '恐惧', '快乐', '中性', '悲伤', '惊奇', '焦虑', '疲惫', '说不准']
 const correctionTarget = ref(null)
 let initialization
 let accountVersion = 0

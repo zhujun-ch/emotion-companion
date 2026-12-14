@@ -4,7 +4,7 @@
       <view>
         <view class="eyebrow">情绪看板 / A GENTLE LOOK WITHIN</view>
         <view class="greeting">看见情绪的起伏</view>
-        <view class="description">情绪没有好坏之分。统计来自心事倾诉中识别的六类情绪（优先采纳你的更正与多句参考，仅供参考）。</view>
+        <view class="description">情绪没有好坏之分。统计来自心事倾诉中识别的八类情绪（优先采纳你的更正与多句参考，仅供参考）。</view>
       </view>
       <view class="dashboard-controls">
         <view class="time-switcher">
@@ -34,8 +34,8 @@
       </view>
 
       <template v-else>
-        <view class="charts-grid">
-          <view class="chart-card">
+        <view class="charts-grid" :class="{ 'charts-grid-single': timeRange === 90 }">
+          <view v-if="timeRange !== 90" class="chart-card">
             <view class="chart-title">📈 情绪变化 <text class="chart-tag">最近 {{ timeRange }} 天</text></view>
             <view class="description">按天查看心事倾诉中的各类情绪分布。</view>
             <view class="chart-wrapper">
@@ -48,15 +48,19 @@
           <view class="chart-card">
             <view class="chart-title">📊 心情的颜色</view>
             <view class="description">每一种感受，都构成完整的你（点击可筛选下方明细）。</view>
-            <view class="donut-circle" :style="donutStyle">
-              <view class="donut-inner">
-                <text class="donut-number">{{ activeTotal }}</text>
-                <text class="description">轮情绪参考</text>
+            <view class="donut-layout" :class="{ 'donut-layout-wide': timeRange === 90 }">
+              <view class="donut-circle" :style="donutStyle">
+                <view class="donut-inner">
+                  <text class="donut-number">{{ activeTotal }}</text>
+                  <text class="description">轮情绪参考</text>
+                </view>
               </view>
-            </view>
-            <view v-for="item in distribution" :key="item.name" class="color-item" :class="{ 'color-item-active': selectedEmotion === item.name }" @click="toggleEmotion(item.name)">
-              <text><text class="color-dot" :style="{ background: item.color }" />{{ item.name }}</text>
-              <text>{{ item.count }} 条 · {{ Math.round(item.share * 100) }}%</text>
+              <view class="color-list">
+                <view v-for="item in distribution" :key="item.name" class="color-item" :class="{ 'color-item-active': selectedEmotion === item.name }" @click="toggleEmotion(item.name)">
+                  <text><text class="color-dot" :style="{ background: item.color }" />{{ item.name }}</text>
+                  <text>{{ item.count }} 条 · {{ Math.round(item.share * 100) }}%</text>
+                </view>
+              </view>
             </view>
           </view>
         </view>
@@ -104,9 +108,9 @@ defineEmits(['open-chat', 'refresh'])
 
 const timeRange = ref(7)
 const selectedEmotion = ref('')
-const chatLabels = ['快乐', '中性', '悲伤', '恐惧', '愤怒', '惊奇']
+const chatLabels = ['快乐', '中性', '悲伤', '焦虑', '疲惫', '恐惧', '愤怒', '惊奇']
 const moodColors = {
-  快乐: '#d3a95c', 中性: '#8fb5a4', 悲伤: '#699fc4', 恐惧: '#8f92c4', 愤怒: '#cc767a', 惊奇: '#bc8fb0',
+  快乐: '#d3a95c', 中性: '#8fb5a4', 悲伤: '#699fc4', 焦虑: '#d68c59', 疲惫: '#8b959e', 恐惧: '#8f92c4', 愤怒: '#cc767a', 惊奇: '#bc8fb0',
 }
 const sourceLabels = { feedback: '用户更正', reference: '多句参考', model: '单句识别' }
 const dates = computed(() => Array.from({ length: timeRange.value }, (_, index) => beijingDay(index + 1 - timeRange.value)))
@@ -237,6 +241,11 @@ function toggleEmotion(label) {
 .stats-grid, .charts-grid { display: grid; gap: 16px; margin-bottom: 16px; }
 .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .charts-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.charts-grid-single { grid-template-columns: minmax(0, 1fr); }
+.donut-layout { display: flex; flex-direction: column; }
+.donut-layout-wide { flex-direction: row; align-items: center; gap: 28px; margin-top: 8px; }
+.donut-layout-wide .donut-circle { margin: 8px 0; flex-shrink: 0; }
+.color-list { flex: 1; min-width: 0; }
 .stat-card, .chart-card, .empty-dashboard { background: #fffefa; border: 1px solid #e8eae2; border-radius: 13px; padding: 20px; }
 .stat-top, .color-item { display: flex; justify-content: space-between; gap: 8px; color: #5f715c; font-size: 13px; }
 .color-item { padding: 5px 8px; margin-bottom: 4px; border-radius: 7px; cursor: pointer; transition: background 0.2s; }
@@ -279,6 +288,8 @@ function toggleEmotion(label) {
   .dashboard-heading { align-items: flex-start; flex-direction: column; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .charts-grid { grid-template-columns: minmax(0, 1fr); }
+  .donut-layout-wide { flex-direction: column; align-items: stretch; gap: 10px; }
+  .donut-layout-wide .donut-circle { margin: 14px auto; }
   .stat-card, .chart-card { padding: 12px; }
   .empty-dashboard { padding: 36px 16px; }
 }

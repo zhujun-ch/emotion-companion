@@ -312,7 +312,7 @@ defineExpose({ focusComposer })
 .correction-title { font-size: 14px; font-weight: 600; color: #3d5243; text-align: center; margin-bottom: 14px; }
 .correction-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .workspace .correction-option { padding: 10px 8px; border: 1px solid #dbe3d0; border-radius: 9px; background: #f4f7ef; color: #486246; font-size: 13px; text-align: center; }
-.workspace .correction-option:last-child { grid-column: span 3; background: #f8f5ef; color: #6c6a5d; }
+.workspace .correction-option:last-child { background: #f8f5ef; color: #6c6a5d; }
 .workspace .correction-cancel { margin-top: 12px; width: 100%; padding: 10px 12px; border-radius: 9px; background: #eef1e8; color: #5b6d5b; font-size: 13px; text-align: center; }
 @media (min-width: 721px) { .correction-backdrop { align-items: center; } }
 </style>
