@@ -1,6 +1,6 @@
 @echo off
 setlocal
-cd /d "%~dp0admin" || exit /b 1
+cd /d "%~dp0frontend\admin" || exit /b 1
 if not exist "node_modules\.bin\vite.cmd" (
     echo Admin dependencies are missing. Run npm.cmd ci in "%CD%".
     pause

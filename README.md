@@ -2,7 +2,7 @@
 
 中文情绪识别与智能陪伴课程项目。前端位于 frontend 工作树，后端位于仓库根目录。
 
-详细技术设计、答辩指南与操作说明见 [心屿项目全景技术详解与答辩指南](答辩资料/心屿项目全景技术详解与答辩指南.md) 与 [心屿项目手动启动与运维操作手册](答辩资料/心屿项目手动启动与运维操作手册.md)。
+后端和模型在 `main` 分支，用户端和审核台在 `front-end` 分支。首次克隆 `main` 后，在仓库根目录运行 `git worktree add frontend front-end`，再按下方说明启动。
 
 本地完整功能启动顺序（含心事倾诉、情绪看板、心情日记、情绪树洞与审核台）：`start-ollama.cmd`、`start-pages-demo-backend.cmd`、`start-frontend.cmd`、`start-admin.cmd`（`start-backend.cmd` 仅挂载账号与聊天接口，不含 `/api/demo/*`）。
 打开 http://127.0.0.1:5173/ 使用用户端，http://127.0.0.1:5174/ 使用审核台；演示模式下运行 `test-flow.cmd` 前设置 `$env:ENABLE_DEMO_PAGES = "1"`，脚本会注册随机测试账号并验证情绪识别、Ollama 回复与数据库保存。
@@ -23,7 +23,8 @@ emotion/
 │  └─ storage/                # SQLite 会话存储（conversation_store.py）与请求去重（request_dedup.py）
 ├─ ml/                        # 情绪分类模型推理、数据清洗、8 类数据集构建、训练与校准
 ├─ scripts/                   # 运维与评测脚本（inspect_sqlite、manage_reviewer、test_flow、evaluate_chat_boundary）
-├─ admin/                     # Vue 3 + Vite 审核台前端
+├─ frontend/                  # front-end 分支工作树，包含 uni-app 客户端
+│  └─ admin/                  # Vue 3 + Vite 审核台前端
 ├─ tests/                     # 后端与模型单元测试（基于应用工厂与轻量假模型）
 └─ deploy/                    # Nginx 反向代理示例配置
 ```
@@ -79,7 +80,7 @@ F:\anaconda\envs\pytorch\python.exe -m ml.train_macbert --model artifacts/_pretr
 先在本地 `.env` 中设置审核员密码哈希文件（`DEMO_REVIEWER_PASSWORD_HASH_FILE`，生成方法见下文；本地演示兼容 `DEMO_REVIEWER_PASSWORD`），再运行 `start-ollama.cmd` 和 `start-pages-demo-backend.cmd`，然后分别打开三个前端。
 
 - 网页客户端运行 `start-frontend.cmd`，打开 http://127.0.0.1:5173/ 。
-- 管理端进入 `admin` 目录运行 `npm.cmd ci`，再运行 `npx.cmd vite --host 127.0.0.1 --port 5174`，打开 http://127.0.0.1:5174/ 。演示账号默认为 `admin`，账号和口令由后端的 `DEMO_REVIEWER_USERNAME` 和 `DEMO_REVIEWER_PASSWORD` 配置。
+- 管理端进入 `frontend/admin` 目录运行 `npm.cmd ci`，再运行 `npx.cmd vite --host 127.0.0.1 --port 5174`，打开 http://127.0.0.1:5174/ 。演示账号默认为 `admin`，账号和口令由后端的 `DEMO_REVIEWER_USERNAME` 和 `DEMO_REVIEWER_PASSWORD` 配置。
 - 小程序运行 `build-demo-miniprogram.cmd`。每次构建生成独立目录，成功后更新仓库根目录本地 `project.config.json` 的小程序路径。已在微信开发者工具中打开根目录项目时，选择「项目 → 重新打开此项目」，再编译。也可直接导入命令输出的构建目录。HBuilderX 安装位置不同时，通过 `HX_APP_ROOT` 指定。手机端需重新扫码加载新版。
 
 树洞演示可分别提交鼓励、普通倾诉、明确违规和语境不明的虚构内容。Flask 先拦截链接和联系方式，再通过本机 Ollama 进行语义审核。低风险稿件自动发布，明确违规稿件拦截，疑难稿件和模型异常进入待审。管理员登录网页管理端后，可直接处理队列，也可点击「打开树洞审核」进入树洞页面，查看「待审核」「处理记录」或下架已发布内容。若网页和管理端部署在不同来源，构建管理端时设置 `VITE_CLIENT_URL` 为网页地址，构建网页时设置 `VITE_ADMIN_URL` 为管理端地址。本地默认端口 5173 和 5174 可直接联用。

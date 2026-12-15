@@ -52,3 +52,5 @@ _build/
 /评测数据集/
 .DS_Store
 
+# Local presentation materials
+/答辩资料/
