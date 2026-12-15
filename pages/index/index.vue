@@ -237,7 +237,7 @@ page {
   color: #3c483e;
   --green: #58755e;
   --border: #e8eae2;
-  height: 100vh;
+  height: var(--h5-viewport-height, 100vh);
   overflow: hidden;
 }
 </style>

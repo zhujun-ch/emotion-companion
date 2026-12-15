@@ -564,7 +564,7 @@ function applyReview(id, action, reason = '', type = 'post') {
 </script>
 
 <style scoped>
-.island-page { height: 100vh; background: #f5f6ef; color: #263c31; font-family: system-ui, sans-serif; }
+.island-page { height: var(--h5-viewport-height, 100vh); background: #f5f6ef; color: #263c31; font-family: system-ui, sans-serif; }
 .island-layout { max-width: 790px; padding: 24px 20px 52px; margin: auto; }
 .island-layout-wide { display: flex; flex: 1; flex-direction: column; box-sizing: border-box; width: 100%; min-height: 100%; max-width: 1120px; }
 /* #ifdef H5 */

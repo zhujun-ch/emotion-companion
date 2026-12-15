@@ -162,7 +162,7 @@ async function submit() {
 </script>
 
 <style scoped>
-.account-page { min-height: 100vh; padding: 40rpx; background: #f7f8f3; color: #28372a; }
+.account-page { min-height: var(--h5-viewport-height, 100vh); padding: 40rpx; background: #f7f8f3; color: #28372a; }
 .account-card { display: flex; flex-direction: column; gap: 16px; max-width: 400px; margin: 48px auto; padding: 24px; background: white; border: 1px solid #e3e9dd; border-radius: 16px; }
 .account-title { font-size: 25px; font-weight: 600; }
 .account-note { color: #4f6351; line-height: 1.5; }

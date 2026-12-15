@@ -201,7 +201,7 @@ defineExpose({ focusComposer })
 
 .workspace { height: 100%; background: #f7f8f3; color: #34483c; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
 .workspace, .workspace view, .workspace button, .workspace scroll-view, .workspace textarea, .workspace text { box-sizing: border-box; }
-.workspace { display: flex; height: 100vh; min-height: 460px; overflow: hidden; }
+.workspace { display: flex; height: var(--h5-viewport-height, 100vh); min-height: 460px; overflow: hidden; }
 .workspace.workspace-embedded { flex: 1; height: auto; min-height: 0; }
 .workspace button { margin: 0; padding: 0; line-height: normal; border-radius: 0; font-size: inherit; background: transparent; color: inherit; cursor: pointer; }
 .workspace button::after { border: 0; }
